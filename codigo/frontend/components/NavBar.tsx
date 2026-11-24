@@ -12,6 +12,7 @@ export default function NavBar() {
   const router = useRouter();
   const pathname = usePathname();
   const [logged, setLogged] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const { registrationOpen } = useAuthConfiguration();
 
   useEffect(() => {
@@ -19,6 +20,7 @@ export default function NavBar() {
     sync();
     return onAuthChanged(sync);
   }, [pathname]);
+  useEffect(() => { setMenuOpen(false); }, [pathname]);
 
   function logout() {
     clearToken();
@@ -37,7 +39,8 @@ export default function NavBar() {
         <EyeMark />
         <span>WebSec<span className="brandAI">AI</span><small>THREAT INTELLIGENCE</small></span>
       </Link>
-      <div className="navlinks">
+      <button id="nav-toggle" type="button" className="btn navToggle" aria-controls="main-nav-links" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? "Fechar menu" : "Abrir menu"}</button>
+      <div id="main-nav-links" className={"navlinks" + (menuOpen ? " is-open" : "")} onKeyDown={(event) => { if (event.key === "Escape") { setMenuOpen(false); document.getElementById("nav-toggle")?.focus(); } }}>
         {logged ? (
           <>
             <Link href="/investigations" aria-current={pathname.startsWith("/investigations") ? "page" : undefined}>Investigar</Link>

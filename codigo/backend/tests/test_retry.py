@@ -1,6 +1,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 import importlib
+import os
+from unittest.mock import patch
 import pytest
 from app.db.session import SessionLocal
 from app.models.investigation import Investigation
@@ -8,8 +10,18 @@ from app.services import providers, ai_service
 from app.services import investigation_service as service
 
 
+@pytest.fixture(autouse=True)
+def configured_offline_adapters(monkeypatch):
+    # Synthetic configuration only; conftest rejects every external request.
+    for key in ("TAVILY_API_KEY", "GROQ_API_KEY", "URLHAUS_AUTH_KEY"):
+        monkeypatch.setenv(key, "offline-test-placeholder")
+
+
 def start(client, headers, **data):
-    response = client.post("/api/v1/investigations", json={"target": "example.com", **data}, headers=headers)
+    # Initial collection has no live integrations. Mocks can still supply test evidence;
+    # synthetic configuration above is restored for retry preflight afterwards.
+    with patch.dict(os.environ, {key: "" for key in ("TAVILY_API_KEY", "GROQ_API_KEY", "URLHAUS_AUTH_KEY")}):
+        response = client.post("/api/v1/investigations", json={"target": "example.com", **data}, headers=headers)
     assert response.status_code == 202, response.text
     return "/api/v1/investigations/" + response.json()["id"]
 
@@ -135,9 +147,10 @@ def test_retry_local_rate_limit_and_provider_budget(client, accounts, monkeypatc
     another = start(client, accounts[0])
     monkeypatch.setenv("TAVILY_API_KEY", "synthetic")
     monkeypatch.setenv("SEARCH_MONTHLY_LIMIT", "0")
-    assert client.post(another + "/retry", json={"provider": "osint"}, headers=accounts[0]).status_code == 202
-    run = next(r for r in get(client, another, accounts[0])["runs"] if r["provider"] == "osint")
-    assert run["status"] == "rate_limited"  # quota denied before any network call (autouse guard)
+    before = get(client, another, accounts[0])
+    assert client.post(another + "/retry", json={"provider": "osint"}, headers=accounts[0]).status_code == 409
+    after = get(client, another, accounts[0])
+    assert after["runs"] == before["runs"]  # denied before queueing or modifying the dossier
 
 
 def test_comparison_excludes_archived_evidence_on_both_sides(client, accounts, monkeypatch):

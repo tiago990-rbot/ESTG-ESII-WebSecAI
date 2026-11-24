@@ -59,11 +59,11 @@ export default function DashboardPage() {
           <Link className="btn" href="/history">Ver histórico completo</Link>
         </div>
 
-        <p className="notice" style={{ marginBottom: 24 }}>O score descreve a configuração técnica. Para cruzar notícias, indicadores e fontes de ameaças, <Link className="sourceLink" href="/investigations">abre uma investigação →</Link>.</p>
+        <p className="notice" style={{ marginBottom: 24 }}>Este painel contém análises técnicas autónomas. Os resultados técnicos recolhidos numa investigação ficam no respetivo dossiê e não entram nesta média. O score descreve a configuração técnica. Para cruzar notícias, indicadores e fontes de ameaças, <Link className="sourceLink" href="/investigations">abre uma investigação →</Link>.</p>
 
         <div className="statGrid">
           <StatCard title="Total de scans" value={stats?.total_scans ?? 0} description="Análises guardadas" />
-          <StatCard title="Score médio" value={stats?.average_score ?? 0} description="Média do histórico" />
+          <StatCard title="Score médio" value={stats?.total_scans ? stats.average_score : "Sem dados"} description="Média das análises técnicas autónomas" />
           <StatCard title="Melhor score" value={stats?.best_score ?? "-"} description="Melhor resultado" />
           <StatCard title="Pior score" value={stats?.worst_score ?? "-"} description="Resultado mais baixo" />
         </div>

@@ -59,7 +59,9 @@ def list_all(db: Session = Depends(get_db), user: User = Depends(get_current_use
 
 @router.get("/{investigation_id}")
 def get_one(investigation_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    return detail(owned(db, user, investigation_id))
+    from app.services.quotas import availability
+    inv = owned(db, user, investigation_id)
+    return {**detail(inv), "provider_availability": {} if inv.is_demo else availability(user)}
 
 
 @router.post("/{investigation_id}/retry", status_code=202)
@@ -70,6 +72,8 @@ def retry(investigation_id: str, data: RetryRequest, tasks: BackgroundTasks, db:
         raise HTTPException(409, "Este módulo não pode ser repetido agora. Apenas falhas, interrupções e sínteses desatualizadas são elegíveis.")
     if data.provider == "technical" and not data.authorized:
         raise HTTPException(422, "Confirme novamente que este website é próprio ou autorizado.")
+    from app.services.quotas import require_available
+    require_available(user, data.provider)
     active = db.query(Investigation).filter(Investigation.user_id == user.id, Investigation.status.in_(["queued", "running"])).count()
     stamp = datetime.now(timezone.utc).timestamp()
     history = [t for t in inv.options.get("retry_history", []) if isinstance(t, (int, float)) and t > stamp - 60]
@@ -140,6 +144,8 @@ def ask(investigation_id: str, data: Question, db: Session = Depends(get_db), us
         raise HTTPException(409, "Atualize primeiro a síntese para as evidências e cobertura atuais.")
     if len(inv.reports) >= 6:
         raise HTTPException(429, "Limite de perguntas desta investigação atingido.")
+    from app.services.quotas import require_available
+    require_available(user, "ai")
     db.rollback()
     try:
         report, model = ai_service.generate(snapshot["evidence"], snapshot["target"], snapshot["runs"], data.text)

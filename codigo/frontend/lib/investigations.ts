@@ -1,6 +1,10 @@
 import { request, getToken, API_BASE } from "./api";
 
-export type Provider = { id: string; name: string; configured: boolean; purpose: string; implemented: boolean; access_requirement: string; setup_note: string; documentation_url: string; group?: string; ready?: boolean };
+export type ProviderAvailability = { configured: boolean; ready: boolean; availability_state: "future" | "disabled" | "not_configured" | "blocked" | "ready"; blocked_reasons: string[]; blocks: { code: string; message: string; reset_at: string | null }[] };
+export type Provider = Partial<ProviderAvailability> & { id: string; name: string; configured: boolean; purpose: string; implemented: boolean; access_requirement: string; setup_note: string; documentation_url: string; group?: string; ready?: boolean };
+export function availabilityLabel(provider: Partial<ProviderAvailability>) {
+  return ({ future: "Extensão futura", disabled: "Desativada por opção", not_configured: "Acesso por configurar", blocked: "Configurada · consulta bloqueada", ready: "Pronta · sem bloqueio conhecido" })[provider.availability_state || (provider.ready ? "ready" : provider.configured ? "blocked" : "not_configured")];
+}
 export type ProviderRun = { provider: string; status: string; message: string; results_count: number; observed_at: string };
 export type EvidenceReview = { id: number; author_id: number; author: string; status: string; identity_status: string; note: string; created_at: string; is_current: boolean };
 export type Evidence = { id: string; provider: string; category: string; title: string; description: string; source_url: string; confirmation: string; published_at: string | null; event_at: string | null; observed_at: string; meta: Record<string, unknown>; review?: EvidenceReview; reviews?: EvidenceReview[] };
@@ -21,6 +25,7 @@ export type Investigation = InvestigationListItem & {
   technical: { score: number; risk_level: string; summary: string; details: Record<string, unknown>; findings: { title: string; description: string; recommendation: string; severity: string; category: string }[] } | null;
   message_analysis: { signals: { code: string; description: string }[]; links: string[]; assessment: string; limitation: string } | null;
   runs: ProviderRun[]; evidence: Evidence[]; previous_evidence: Evidence[]; reports: AIReport[]; retryable_providers: string[];
+  provider_availability?: Record<string, ProviderAvailability>;
   coverage_summary: { origin: "local_rules"; has_target_evidence: boolean; target_evidence_count: number; notes: string[] };
   incident_grouping: { origin: "local_rules"; groups: { id: string; reason: string; status: string; event_at: string | null; kind: string; evidence_ids: string[]; source_urls: string[]; note: string }[]; ungrouped_evidence_ids: string[]; limitation: string };
 };

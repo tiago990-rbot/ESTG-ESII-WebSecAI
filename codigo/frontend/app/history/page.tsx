@@ -19,8 +19,9 @@ export default function HistoryPage() {
   return (
     <AuthGuard>
       <main className="container">
-        <h1>Histórico</h1>
-        <p className="muted">Todas as análises guardadas para o teu utilizador.</p>
+        <h1>Histórico técnico</h1>
+        <p className="muted">Análises técnicas autónomas guardadas na tua conta. As verificações realizadas num dossiê ficam no respetivo dossiê.</p>
+        <p><Link className="sourceLink" href="/investigations">Consultar dossiês de investigação →</Link></p>
         <SectionCard>
           {error && <p className="error">{error}</p>}
           {scans.length === 0 ? <p className="muted">Ainda não existem análises.</p> : (

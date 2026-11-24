@@ -50,14 +50,15 @@ def draw_eye(canvas, x, y, scale=1):
     canvas.line(30, 31, 30, 38)
     canvas.restoreState()
 
-def investigation_pdf(snapshot: dict) -> bytes:
+def investigation_pdf(snapshot: dict, exported_at=None) -> bytes:
+    exported_at = exported_at or datetime.now(timezone.utc).isoformat()
     buffer = BytesIO()
     width, height = A4
     content_width = width - 96
     styles = {
         "body": ParagraphStyle("Body", fontName="Helvetica", fontSize=9, leading=14, textColor=INK, spaceAfter=8, alignment=TA_LEFT, splitLongWords=True),
         "small": ParagraphStyle("Small", fontName="Helvetica", fontSize=7.5, leading=11, textColor=MUTED, spaceAfter=6, splitLongWords=True),
-        "label": ParagraphStyle("Label", fontName="Helvetica-Bold", fontSize=8, leading=12, textColor=TEAL, spaceAfter=9, tracking=1),
+        "label": ParagraphStyle("Label", fontName="Helvetica-Bold", fontSize=8, leading=12, textColor=TEAL, spaceAfter=9, tracking=1, keepWithNext=True),
         "title": ParagraphStyle("Title", fontName="Helvetica-Bold", fontSize=29, leading=34, textColor=INK, spaceAfter=17, wordWrap="CJK"),
         "h1": ParagraphStyle("H1", fontName="Helvetica-Bold", fontSize=21, leading=27, textColor=INK, spaceAfter=17, keepWithNext=True),
         "h2": ParagraphStyle("H2", fontName="Helvetica-Bold", fontSize=12, leading=17, textColor=INK, spaceBefore=12, spaceAfter=8, keepWithNext=True),
@@ -81,6 +82,8 @@ def investigation_pdf(snapshot: dict) -> bytes:
     technical_retained = bool(technical and technical_run and technical_run["status"] not in {"success", "demo"})
     target = snapshot.get("domain") or snapshot.get("target", "Mensagem suspeita")
     demo = snapshot.get("is_demo", False)
+    ai_run = next((run for run in snapshot.get("runs", []) if run["provider"] == "ai"), None)
+    ai_reason = ("Última tentativa IA: " + STATUS.get(ai_run["status"], ai_run["status"]) + ". " + ai_run.get("message", "")) if ai_run else "O módulo IA não tem uma execução registada nesta recolha."
 
     def paragraph(text, style="body"):
         return Paragraph(escape(str(text)).replace("\n", "<br/>"), styles[style])
@@ -98,7 +101,7 @@ def investigation_pdf(snapshot: dict) -> bytes:
         if new_page:
             story.append(PageBreak())
         else:
-            story.extend([CondPageBreak(200), Spacer(1, 22)])
+            story.extend([CondPageBreak(115), Spacer(1, 16)])
         add(number + " / WEBSECAI", "label")
         add(title, "h1")
     def table(headers, rows, widths):
@@ -143,7 +146,8 @@ def investigation_pdf(snapshot: dict) -> bytes:
     add(target, "title")
     if snapshot.get("organization"):
         add(snapshot["organization"], "h2")
-    add("Documento de apoio à decisão | " + date_label(snapshot.get("created_at")), "small")
+    add("Recolha iniciada: " + date_label(snapshot.get("created_at")) + " | Terminada: " + date_label(snapshot.get("finished_at")), "small")
+    add("Documento exportado: " + date_label(exported_at) + ". A exportação não atualiza a recolha.", "small")
     add("Dossiê " + str(snapshot.get("id", "exemplo"))[:8] + " | Estado da recolha: " + STATUS.get(snapshot.get("status"), snapshot.get("status", "Desconhecido")), "small")
     if demo:
         note("DEMONSTRAÇÃO: todos os dados são fictícios. O texto foi escrito por regras locais, sem chamadas a fontes ou a modelos de IA. Não representa uma avaliação de uma empresa real.")
@@ -152,7 +156,9 @@ def investigation_pdf(snapshot: dict) -> bytes:
     score = str(technical.get("score")) + "/100" if technical else "Não avaliada"
     if technical_retained:
         score += " (anterior)"
-    rows = [[str(len(entries)) + " evidências atuais", score, "Atual" if current else "Anterior" if latest else "Indisponível"]]
+    target_count = sum(entry.get("category") != "kev_general" for entry in entries)
+    general_count = len(entries) - target_count
+    rows = [[str(target_count) + " referências do dossiê + " + str(general_count) + " de contexto global", score, "Atual" if current else "Anterior" if latest else "Indisponível"]]
     table(["EVIDÊNCIAS", "POSTURA TÉCNICA", "SÍNTESE"], rows, [content_width / 3] * 3)
     add("Referências atuais por dimensão: " + str(sum(entry.get("provider") == "technical" for entry in entries)) + " técnicas; " + str(sum(entry.get("provider") in {"osint", "hibp_catalog"} for entry in entries)) + " de pesquisa pública; " + str(sum(entry.get("category") == "kev_general" for entry in entries)) + " de contexto global KEV. São referências, não contagens de incidentes.", "small")
     add("Resumo executivo", "h2")
@@ -160,6 +166,7 @@ def investigation_pdf(snapshot: dict) -> bytes:
         add(current["report"]["summary"])
     else:
         add("Não existe uma análise IA atual para esta recolha. Este documento organiza os resultados disponíveis, a cobertura e os pontos por esclarecer. Não apresenta uma conclusão automática de segurança ou de intrusão.")
+        add(ai_reason, "small")
     add("Âmbito e decisão", "h2")
     add(("A investigação reúne verificações técnicas e pesquisa de Threat Intelligence." if technical else "A investigação contém pesquisa e indicadores disponíveis, sem avaliação técnica do website.") + " Configuração, reputação e incidentes reportados são dimensões distintas. A análise não estabelece, por si só, causa, autoria ou compromisso atual.")
     add("Leitura do documento", "small")
@@ -190,7 +197,7 @@ def investigation_pdf(snapshot: dict) -> bytes:
         note("Esta síntese usa o formato anterior. Pode ser consultada, mas ainda não inclui as seis respostas, correlações e prioridades estruturadas. Atualize o módulo IA para produzir a análise enriquecida.")
         legacy_report(current["report"])
     else:
-        add("Sem conclusões produzidas por IA. Consulte a cobertura e as evidências. Configure o acesso ou atualize o módulo IA na aplicação para obter uma análise fundamentada; descarregar o PDF não faz novas consultas.")
+        add("Sem conclusões produzidas por IA. " + ai_reason + " Consulte a cobertura e as evidências; o motivo registado deve ser resolvido antes de uma nova tentativa. Descarregar o PDF não faz novas consultas.")
 
     section("02", "As perguntas essenciais")
     answers = {answer["key"]: answer for answer in analysis["questions"]} if analysis else {}
@@ -211,14 +218,19 @@ def investigation_pdf(snapshot: dict) -> bytes:
         del story[start:]
         story.append(KeepTogether(block))
 
+    priorities_start = len(story)
     section("03", "Prioridades e próximos passos")
     add("Prioridades de acompanhamento e correção, proporcionais às evidências. P1: tratar primeiro; P2: curto prazo; P3: planeamento. Não medem a probabilidade de ataque.")
     if analysis:
-        for item in sorted(analysis["actions"], key=lambda action: action["priority"]):
+        for position, item in enumerate(sorted(analysis["actions"], key=lambda action: action["priority"])):
+            start = priorities_start if position == 0 else len(story)
             add(item["priority"] + " / " + item["action"], "h2")
             add("Motivo: " + item["reason"])
             refs(item["evidence_ids"])
             add("Critério de conclusão: " + item["validation"])
+            block = story[start:]
+            del story[start:]
+            story.append(KeepTogether(block))
         if not analysis["actions"]:
             add("Sem ações prioritárias sustentadas propostas nesta análise.")
     elif current:
@@ -281,7 +293,7 @@ def investigation_pdf(snapshot: dict) -> bytes:
     if current:
         add("Origem do texto: " + current.get("model", "desconhecida") + " | Versão: " + current.get("prompt_version", "anterior") + " | Gerado: " + date_label(current.get("created_at")), "small")
 
-    section("06", "Cronologia das evidências", new_page=True)
+    section("06", "Cronologia das evidências")
     add("Três datas independentes, mais recentes no topo. A publicação não substitui a data do incidente; a consulta indica apenas quando o resultado foi recolhido.")
     related = [entry for entry in entries if entry.get("category") != "kev_general"]
     if related:
@@ -314,16 +326,13 @@ def investigation_pdf(snapshot: dict) -> bytes:
             add(str(visual["omitted"]) + " referências adicionais no anexo. O mapa seleciona até 24, por alternância de módulos, para preservar legibilidade.", "small")
         add("As correlações interpretativas, quando disponíveis e atuais, estão na secção 01 com confiança, ressalvas e referências. Resultados anteriores do anexo não são acrescentados silenciosamente ao mapa.", "small")
 
+    section("08", "Anexo de evidências e datas", new_page=True)
+    add("As referências [E#] remetem para este anexo. A numeração é a mesma da aplicação. Resultados anteriores estão identificados e não integram a contagem atual.")
     general = [entry for entry in entries if entry.get("category") == "kev_general"]
     if general:
         add("Contexto global CISA KEV — sem associação demonstrada ao alvo", "h2")
-        add("Estes alertas gerais ficam fora do mapa e da cronologia do alvo. Não demonstram produto em uso, versão afetada ou ataque.")
-        for entry in general:
-            add(entry["title"])
-            refs([entry["id"]])
-
-    section("08", "Anexo de evidências e datas", new_page=True)
-    add("As referências [E#] remetem para este anexo. A numeração é a mesma da aplicação. Resultados anteriores estão identificados e não integram a contagem atual.")
+        add("Os " + str(len(general)) + " alertas gerais identificados abaixo ficam fora do mapa e da cronologia do alvo. Não demonstram produto em uso, versão afetada ou ataque.", "small")
+        refs([entry["id"] for entry in general])
     if not entries and not previous:
         add("Sem evidências disponíveis nesta recolha.")
     for entry in entries + previous:

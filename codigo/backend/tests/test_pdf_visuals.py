@@ -6,6 +6,30 @@ from app.services.investigation_pdf import investigation_pdf
 from app.services.investigation_pdf_visuals import graph_data, parsed_date, relation, timeline_data
 
 
+def test_export_preserves_collection_date_scope_and_recorded_ai_failure(monkeypatch):
+    import importlib
+    pdf = importlib.import_module("app.services.investigation_pdf")
+    original = pdf.Paragraph
+    text = []
+    def capture(value, style):
+        text.append(value)
+        return original(value, style)
+    monkeypatch.setattr(pdf, "Paragraph", capture)
+    data = snapshot()
+    data["reports"] = []
+    data["is_demo"] = False
+    data["finished_at"] = "2026-10-23T10:05:00+00:00"
+    data["runs"][-1].update(status="rate_limited", message="Janela de aceitação esgotada; sem renovação automática.")
+    before = deepcopy(data)
+    result = pdf.investigation_pdf(data, exported_at="2026-11-24T15:00:00Z")
+    assert result.startswith(b"%PDF") and data == before
+    joined = " ".join(text)
+    assert "24/11/2026 15:00 UTC" in joined and "23/10/2026 10:05 UTC" in joined
+    assert "6 referências do dossiê + 1 de contexto global" in joined
+    assert "Janela de aceitação esgotada" in joined
+    assert "Configure o acesso ou atualize" not in joined
+
+
 def test_print_timeline_never_substitutes_publication_or_catalog_for_incident():
     entries = snapshot()["evidence"]
     entries[0]["meta"]["catalog_added_at"] = "2025-01-01"

@@ -248,17 +248,39 @@ def dashboard(user):
                 usage = db.get(Usage,("acceptance_"+provider,period))
                 gate = {"id":period,"limit":2,"reserved":usage.count if usage else 0,"reset_at":None}
             external = observation(provider)
-            reasons = []
-            if not config["ready"]: reasons.append("Integração desativada, sem acesso ou futura.")
-            if any(x["remaining"]<=0 for x in limits): reasons.append("Limite interno atingido.")
-            if gate and gate["reserved"]>=2: reasons.append("Janela de aceitação esgotada; sem renovação automática.")
+            blocks = []
+            def block(code, message, reset_at=None):
+                blocks.append({"code": code, "message": message, "reset_at": reset_at})
+            if not config["implemented"]:
+                block("not_implemented", "Integração prevista, ainda não implementada.")
+            elif any(x["base_limit"] <= 0 for x in limits):
+                block("disabled", "Módulo desativado por opção do responsável. A renovação dos contadores não o ativa.")
+            elif not config["configured"]:
+                block("not_configured", "Acesso por configurar pelo responsável desta instalação.")
+            elif not config["ready"]:
+                block("disabled", "Módulo desativado nesta instalação.")
+            for limit in limits:
+                if limit["base_limit"] > 0 and limit["remaining"] <= 0:
+                    label = {"day": "dia", "month": "mês", "minute": "minuto"}[limit["window"]]
+                    block("internal_limit", "Limite interno atingido (" + label + "). Aguarde a renovação indicada.", limit["reset_at"])
+                if limit["provider"] in {"tavily", "groq"}:
+                    try:
+                        ceiling = restricted_limit(value("WEBSECAI_REQUEST_WINDOW_FILE"), provider, limit["period"], limit["hard_limit"])
+                        if limit["reserved"] >= ceiling:
+                            block("work_window", "Orçamento da janela autorizada esgotado. Requer revisão pelo responsável.")
+                    except (OSError, ValueError, KeyError, TypeError, StopIteration):
+                        block("work_window", "Janela autorizada terminada ou inválida. Requer revisão pelo responsável.")
+            if gate and gate["reserved"]>=2:
+                block("acceptance", "Janela de aceitação esgotada; sem renovação automática. O responsável deve definir uma nova fase de testes.")
             try: check_external(provider)
             except Exception as exc:
                 from app.services.providers import SourceError
                 if not isinstance(exc,SourceError): raise
-                reasons.append(exc.message)
+                block("external_access" if exc.status == "access_denied" else "external_limit", exc.message, external.get("blocked_until") if external else None)
+            reasons = [entry["message"] for entry in blocks]
             rows.append({**config,"provider":provider,"internal":limits,"external":external,"acceptance":gate,
-                         "ready":config["ready"] and not reasons,"blocked_reasons":reasons})
+                         "ready":config["ready"] and not reasons,"blocked_reasons":reasons,"blocks":blocks,
+                         "availability_state": "future" if not config["implemented"] else "disabled" if any(b["code"] == "disabled" for b in blocks) else "not_configured" if not config["configured"] else "blocked" if blocks else "ready"})
     infrastructure=[{'id':key,'name':label,'usage':None,'limit':None,'reset_at':None,'source':'not_connected','console_url':url} for key,label,url in (
         ('render','Render · backend','https://dashboard.render.com/'),('neon','Neon · base de dados','https://console.neon.tech/'),('cloudflare','Cloudflare · interface','https://dash.cloudflare.com/'))]
     with SessionLocal() as db:
@@ -268,3 +290,17 @@ def dashboard(user):
         metadata_usage={'reserved_today':daily_usage.count if daily_usage else 0,'daily_limit':10,'daily_reset_at':day_reset.isoformat(),'reserved_this_window':sync_usage.count if sync_usage else 0,'window_limit':1,'window_reset_at':datetime.fromtimestamp((int(stamp.timestamp())//300+1)*300,timezone.utc).isoformat()}
     return {"observed_at":stamp.isoformat(),"admin":admin(user),"metadata_usage":metadata_usage,"tavily_sync_enabled":admin(user) and value('PROVIDER_USAGE_SYNC_ENABLED','false').lower()=='true' and bool(value('TAVILY_API_KEY')),"providers":rows,"infrastructure":infrastructure,
             "note":"Reservas partilhadas pelo grupo, não uma fatura. O saldo externo é uma observação; outras aplicações podem consumir a mesma conta. Dados ausentes não são estimados."}
+
+
+def availability(user):
+    """Read-only, minimal status for dossiers. Does not reserve or contact providers."""
+    return {row["id"]: {key: row[key] for key in ("configured", "ready", "availability_state", "blocks", "blocked_reasons")}
+            for row in dashboard(user)["providers"]}
+
+
+def require_available(user, source):
+    from fastapi import HTTPException
+    status = availability(user).get(source)
+    if status is not None and not status["ready"]:
+        quota_block = any(b["code"] in {"acceptance", "internal_limit", "work_window", "external_limit"} for b in status["blocks"])
+        raise HTTPException(429 if quota_block else 409, " ".join(status["blocked_reasons"]))

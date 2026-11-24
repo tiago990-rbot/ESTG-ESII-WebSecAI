@@ -2,7 +2,7 @@
 import {FormEvent,useCallback,useEffect,useState} from "react";
 import AuthGuard from "@/components/AuthGuard";
 import {usage,UsageOverview,InternalLimit} from "@/lib/usage";
-import {dateLabel,errorMessage} from "@/lib/investigations";
+import {dateLabel,errorMessage,availabilityLabel} from "@/lib/investigations";
 
 function GrantForm({limit,onSaved}:{limit:InternalLimit;onSaved:()=>void}) {
  const [reason,setReason]=useState("");const [busy,setBusy]=useState(false);const [error,setError]=useState("");const [requestId,setRequestId]=useState("");
@@ -26,11 +26,11 @@ function Overview(){
   <div className="sectionHeader"><div><span className="eyebrow">CENTRO DE CONTROLO</span><h1>Utilização e limites</h1><p className="muted">O orçamento do grupo, com origem e hora de cada observação.</p></div><button className="btn" onClick={()=>void refresh()} disabled={loading}>{loading?"A atualizar…":"Atualizar painel"}</button></div>
   <p className="notice">Atualizar este painel consulta apenas o WebSecAI. Não faz pesquisas nem chamadas IA.</p>{error?<p className="error" role="alert">{error}</p>:null}
   {data?<><p className="muted">{data.note} · Painel consultado em {dateLabel(data.observed_at)}.</p><div className="quotaGrid">{data.providers.map(p=><article className="card quotaCard" key={p.id}>
-   <header><div><h2>{p.name}</h2><p className="muted">{p.purpose}</p></div><span className={"badge "+(p.ready?"info":"medium")}>{!p.implemented?"Futuro":p.ready?"Sem bloqueio conhecido":"Indisponível"}</span></header>
+   <header><div><h2>{p.name}</h2><p className="muted">{p.purpose}</p></div><span className={"badge "+(p.ready?"info":"medium")}>{availabilityLabel(p)}</span></header>
    <div className="quotaStatus"><span>{p.configured?"Configuração presente":"Configuração em falta / desativada"}</span><span>{p.external?.last_success_at?"Último HTTP 200: "+dateLabel(p.external.last_success_at):"Sem consulta bem-sucedida observada"}</span></div>
    <h3>Limites internos · partilhados</h3>{p.internal.length?p.internal.map(l=><section className="quotaWindow" key={l.provider}>
-    <div className="quotaNumbers"><strong>{l.reserved}<small> / {l.effective_limit} reservas</small></strong><span>{l.remaining} disponíveis</span></div><progress aria-label={"Reservas "+l.provider} max={Math.max(1,l.effective_limit)} value={Math.min(l.reserved,Math.max(1,l.effective_limit))}/>
-    <p className="muted">Limite nosso: {l.base_limit}{l.extra?" + "+l.extra+" exceção(ões) temporária(s)":""}. Teto de segurança: {l.hard_limit}. Janela: {({day:"dia UTC",month:"mês UTC",minute:"minuto UTC"} as Record<string,string>)[l.window]}.</p><p>Renova: <time dateTime={l.reset_at}>{dateLabel(l.reset_at)}</time> (Lisboa)</p>
+    <div className="quotaNumbers"><strong>{l.reserved}<small> / {l.effective_limit} reservas</small></strong><span>{l.base_limit <= 0 ? "Desativado" : p.ready ? l.remaining + " reservas nesta janela" : "Reservas indisponíveis enquanto houver bloqueios"}</span></div><progress aria-label={"Reservas "+l.provider} max={Math.max(1,l.effective_limit)} value={Math.min(l.reserved,Math.max(1,l.effective_limit))}/>
+    <p className="muted">Limite nosso: {l.base_limit}{l.extra?" + "+l.extra+" exceção(ões) temporária(s)":""}. Teto de segurança: {l.hard_limit}. Janela: {({day:"dia UTC",month:"mês UTC",minute:"minuto UTC"} as Record<string,string>)[l.window]}.</p><p>{l.base_limit <= 0 ? "Reinício do contador, sem ativar o módulo: " : "Contador renova: "}<time dateTime={l.reset_at}>{dateLabel(l.reset_at)}</time> (Lisboa)</p>
     {l.can_grant?<details><summary>Autorizar uma reserva adicional</summary><GrantForm limit={l} onSaved={()=>void refresh()}/></details>:null}
     {l.grants.length?<details><summary>Auditoria · {l.grants.length} exceção(ões)</summary><ul>{l.grants.map(g=><li key={g.id}>Administrador #{g.actor_id} · {dateLabel(g.created_at)} · {g.reason}</li>)}</ul></details>:null}
    </section>):<p className="muted">Sem contador operacional neste adaptador. Aplicam-se disponibilidade, cache e condições da fonte.</p>}
