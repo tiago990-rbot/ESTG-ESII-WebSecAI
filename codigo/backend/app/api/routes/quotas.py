@@ -1,7 +1,9 @@
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 from app.core.security import get_current_user
+from app.db.session import get_db
 from app.models.user import User
 from app.services import quotas
 from app.services.privacy import redact
@@ -15,8 +17,8 @@ class GrantRequest(BaseModel):
     request_id: UUID
 
 @router.get("")
-def overview(user: User = Depends(get_current_user)):
-    return quotas.dashboard(user)
+def overview(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    return quotas.dashboard(user, session=db)
 
 @router.post("/grants",status_code=201)
 def authorize(data: GrantRequest,user: User = Depends(get_current_user)):

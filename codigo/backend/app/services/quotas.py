@@ -1,5 +1,6 @@
 """Conservative shared reservations; observations are not billing or account totals."""
 from datetime import datetime, timezone, timedelta
+from contextlib import nullcontext
 from email.utils import parsedate_to_datetime
 import re
 from sqlalchemy import select, func, update
@@ -157,9 +158,9 @@ def observe(provider, scope, headers, status):
             "last_success_at":stamp if status == 200 else ProviderObservation.last_success_at}))
 
 
-def observation(provider, scope=None):
+def observation(provider, scope=None, *, session=None):
     scope = scope or (value("GROQ_MODEL", "qwen/qwen3.8-27b") if provider == "groq" else "account")
-    with SessionLocal() as db:
+    with (nullcontext(session) if session is not None else SessionLocal()) as db:
         row = db.get(ProviderObservation,(provider,scope))
         if not row:
             return None
@@ -168,9 +169,9 @@ def observation(provider, scope=None):
                 "dimensions":row.dimensions,"stale":(now()-row.observed_at).total_seconds()>300 or any(d.get('observed_at') and (now()-datetime.fromisoformat(d['observed_at'])).total_seconds()>300 for d in row.dimensions)}
 
 
-def check_external(provider, tokens=0, scope=None, metadata=False):
+def check_external(provider, tokens=0, scope=None, metadata=False, *, session=None):
     from app.services.providers import SourceError
-    info = observation(provider, scope)
+    info = observation(provider, scope, session=session)
     if not info:
         return
     stamp = now()
@@ -220,11 +221,12 @@ def sync_tavily(user):
     return {'status':'updated','observation':observation('tavily')}
 
 
-def dashboard(user):
+def dashboard(user, *, session=None):
     from app.services.providers import configuration
     mapping = {"osint":"tavily","ai":"groq"}
     stamp, rows = now(), []
-    with SessionLocal() as db:
+    # Reuse the request transaction: nested readers can exhaust the small pool.
+    with (nullcontext(session) if session is not None else SessionLocal()) as db:
         for config in configuration():
             provider = mapping.get(config["id"],config["id"])
             limits = []
@@ -247,7 +249,7 @@ def dashboard(user):
                 period = value("TI_ACCEPTANCE_ID","20261024")
                 usage = db.get(Usage,("acceptance_"+provider,period))
                 gate = {"id":period,"limit":2,"reserved":usage.count if usage else 0,"reset_at":None}
-            external = observation(provider)
+            external = observation(provider, session=db)
             blocks = []
             def block(code, message, reset_at=None):
                 blocks.append({"code": code, "message": message, "reset_at": reset_at})
@@ -272,7 +274,7 @@ def dashboard(user):
                         block("work_window", "Janela autorizada terminada ou inválida. Requer revisão pelo responsável.")
             if gate and gate["reserved"]>=2:
                 block("acceptance", "Janela de aceitação esgotada; sem renovação automática. O responsável deve definir uma nova fase de testes.")
-            try: check_external(provider)
+            try: check_external(provider, session=db)
             except Exception as exc:
                 from app.services.providers import SourceError
                 if not isinstance(exc,SourceError): raise
@@ -283,7 +285,7 @@ def dashboard(user):
                          "availability_state": "future" if not config["implemented"] else "disabled" if any(b["code"] == "disabled" for b in blocks) else "not_configured" if not config["configured"] else "blocked" if blocks else "ready"})
     infrastructure=[{'id':key,'name':label,'usage':None,'limit':None,'reset_at':None,'source':'not_connected','console_url':url} for key,label,url in (
         ('render','Render · backend','https://dashboard.render.com/'),('neon','Neon · base de dados','https://console.neon.tech/'),('cloudflare','Cloudflare · interface','https://dash.cloudflare.com/'))]
-    with SessionLocal() as db:
+    with (nullcontext(session) if session is not None else SessionLocal()) as db:
         day,day_reset=window('day',stamp)
         daily_usage=db.get(Usage,('tavily_usage_daily',day))
         sync_usage=db.get(Usage,('tavily_usage_sync',str(int(stamp.timestamp())//300)))
@@ -292,15 +294,15 @@ def dashboard(user):
             "note":"Reservas partilhadas pelo grupo, não uma fatura. O saldo externo é uma observação; outras aplicações podem consumir a mesma conta. Dados ausentes não são estimados."}
 
 
-def availability(user):
+def availability(user, *, session=None):
     """Read-only, minimal status for dossiers. Does not reserve or contact providers."""
     return {row["id"]: {key: row[key] for key in ("configured", "ready", "availability_state", "blocks", "blocked_reasons")}
-            for row in dashboard(user)["providers"]}
+            for row in dashboard(user, session=session)["providers"]}
 
 
-def require_available(user, source):
+def require_available(user, source, *, session=None):
     from fastapi import HTTPException
-    status = availability(user).get(source)
+    status = availability(user, session=session).get(source)
     if status is not None and not status["ready"]:
         quota_block = any(b["code"] in {"acceptance", "internal_limit", "work_window", "external_limit"} for b in status["blocks"])
         raise HTTPException(429 if quota_block else 409, " ".join(status["blocked_reasons"]))

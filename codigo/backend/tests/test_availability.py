@@ -22,6 +22,42 @@ def test_disabled_is_distinct_from_exhausted_and_configuration(monkeypatch):
     assert row["blocks"][0]["reset_at"]
 
 
+def test_authenticated_availability_works_with_one_database_connection(client, accounts, monkeypatch):
+    """Reads and blocked retries must not wait for another pool connection."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import QueuePool
+    from app.db.session import engine, get_db
+    from app.main import app
+
+    response = client.post("/api/v1/investigations", json={"target": "example.com"}, headers=accounts[0])
+    path = "/api/v1/investigations/" + response.json()["id"]
+    connect_args = {"check_same_thread": False} if engine.dialect.name == "sqlite" else {}
+    limited = create_engine(engine.url, poolclass=QueuePool, pool_size=1, max_overflow=0,
+                            pool_timeout=.2, connect_args=connect_args, hide_parameters=True)
+    sessions = sessionmaker(bind=limited)
+
+    def request_session():
+        with sessions() as db:
+            yield db
+
+    previous = app.dependency_overrides.get(get_db)
+    app.dependency_overrides[get_db] = request_session
+    monkeypatch.setattr(quotas, "SessionLocal", sessions)
+    try:
+        for route in ("/api/v1/investigations/providers", "/api/v1/usage", path):
+            assert client.get(route, headers=accounts[0]).status_code == 200
+        # Missing access is rejected before mutation, without another checkout.
+        assert client.post(path + "/retry", json={"provider": "osint"}, headers=accounts[0]).status_code == 409
+        assert client.get(path, headers=accounts[1]).status_code == 404
+    finally:
+        if previous is None:
+            app.dependency_overrides.pop(get_db, None)
+        else:
+            app.dependency_overrides[get_db] = previous
+        limited.dispose()
+
+
 @pytest.mark.parametrize("reason,expected", [("missing",409),("disabled",409),("acceptance",429),("internal",429),("external",429),("work_window",429)])
 def test_retry_preflight_is_read_only(client, accounts, monkeypatch, reason, expected):
     response = client.post("/api/v1/investigations", json={"target":"example.com"}, headers=accounts[0])

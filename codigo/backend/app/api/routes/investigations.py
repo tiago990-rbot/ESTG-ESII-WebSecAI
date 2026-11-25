@@ -24,9 +24,9 @@ def owned(db, user, investigation_id):
     return inv
 
 @router.get("/providers")
-def provider_status(current_user: User = Depends(get_current_user)):
+def provider_status(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     from app.services.quotas import dashboard
-    return {"providers": dashboard(current_user)["providers"], "demo_enabled": value("ALLOW_DEMO", "true").lower() == "true"}
+    return {"providers": dashboard(current_user, session=db)["providers"], "demo_enabled": value("ALLOW_DEMO", "true").lower() == "true"}
 
 @router.post("", status_code=202)
 def create(data: InvestigationCreate, tasks: BackgroundTasks, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
@@ -61,7 +61,7 @@ def list_all(db: Session = Depends(get_db), user: User = Depends(get_current_use
 def get_one(investigation_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     from app.services.quotas import availability
     inv = owned(db, user, investigation_id)
-    return {**detail(inv), "provider_availability": {} if inv.is_demo else availability(user)}
+    return {**detail(inv), "provider_availability": {} if inv.is_demo else availability(user, session=db)}
 
 
 @router.post("/{investigation_id}/retry", status_code=202)
@@ -73,7 +73,7 @@ def retry(investigation_id: str, data: RetryRequest, tasks: BackgroundTasks, db:
     if data.provider == "technical" and not data.authorized:
         raise HTTPException(422, "Confirme novamente que este website é próprio ou autorizado.")
     from app.services.quotas import require_available
-    require_available(user, data.provider)
+    require_available(user, data.provider, session=db)
     active = db.query(Investigation).filter(Investigation.user_id == user.id, Investigation.status.in_(["queued", "running"])).count()
     stamp = datetime.now(timezone.utc).timestamp()
     history = [t for t in inv.options.get("retry_history", []) if isinstance(t, (int, float)) and t > stamp - 60]
@@ -145,7 +145,7 @@ def ask(investigation_id: str, data: Question, db: Session = Depends(get_db), us
     if len(inv.reports) >= 6:
         raise HTTPException(429, "Limite de perguntas desta investigação atingido.")
     from app.services.quotas import require_available
-    require_available(user, "ai")
+    require_available(user, "ai", session=db)
     db.rollback()
     try:
         report, model = ai_service.generate(snapshot["evidence"], snapshot["target"], snapshot["runs"], data.text)
