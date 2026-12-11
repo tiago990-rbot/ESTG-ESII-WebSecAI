@@ -1,12 +1,17 @@
 import hashlib
 import json
+import logging
+
+import httpx
 from pydantic import ValidationError
 from app.core.config import value, number
-from app.schemas.investigation import AnalystReport
+from app.schemas.investigation import AnalystReport, GeneratedAnalystReport
 from app.services import providers
 from app.services.privacy import redact
 from app.services.coverage import target_evidence
 from app.services.intelligence import QUESTIONS, select_evidence, validate_intelligence
+
+logger = logging.getLogger(__name__)
 
 PROMPT_VERSION = "analyst-v5-reviewed"
 SYSTEM = """És um assistente de análise de segurança. Responde em português de Portugal.
@@ -67,18 +72,22 @@ def context_hash(evidence: list[dict], runs: list[dict]) -> str:
     payload = {"version": PROMPT_VERSION, "evidence": sorted(evidence, key=lambda e: e["id"]), "coverage": sorted(coverage, key=lambda r: r["provider"])}
     return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()
 
-def validated_report(raw, evidence: list[dict]) -> dict:
-    report = AnalystReport.model_validate(raw)
+def _validate_references(report: AnalystReport, evidence: list[dict]) -> None:
     allowed = {entry["id"] for entry in evidence}
     for claim in report.observations + report.recommendations:
         if not set(claim.evidence_ids).issubset(allowed):
             raise ValueError("A síntese contém referências inexistentes.")
     if report.intelligence is not None:
         validate_intelligence(report.intelligence, evidence)
+
+
+def validated_report(raw, evidence: list[dict]) -> dict:
+    report = AnalystReport.model_validate(raw)
+    _validate_references(report, evidence)
     return report.model_dump()
 
 def _provider_schema():
-    schema = AnalystReport.model_json_schema()
+    schema = GeneratedAnalystReport.model_json_schema()
     def clean(node):
         if isinstance(node, dict):
             result = {k: clean(v) for k, v in node.items() if k not in {"maxLength", "minLength", "minItems", "maxItems", "title", "default"}}
@@ -90,6 +99,41 @@ def _provider_schema():
             return [clean(x) for x in node]
         return node
     return clean(schema)
+
+def _completion_error(reason: str, message: str) -> providers.SourceError:
+    logger.warning("ti_synthesis_failed reason=%s", reason)
+    return providers.SourceError("error", message + " As evidências foram preservadas.", {"reason": reason})
+
+
+def _decode_completion(response: dict, evidence: list[dict]) -> dict:
+    try:
+        choice = response["choices"][0]
+        message = choice["message"]
+        finish_reason = choice.get("finish_reason")
+        refusal = message.get("refusal")
+        content = message.get("content")
+    except (AttributeError, IndexError, KeyError, TypeError):
+        raise _completion_error("missing_choice", "O fornecedor não devolveu a estrutura de resposta esperada.") from None
+    if finish_reason == "length":
+        raise _completion_error("output_limit", "A resposta ficou incompleta no limite de geração.")
+    if refusal or finish_reason == "content_filter":
+        raise _completion_error("model_refusal", "O modelo recusou gerar a síntese.")
+    if not isinstance(content, str) or not content.strip():
+        raise _completion_error("empty_content", "O fornecedor devolveu a síntese sem conteúdo.")
+    try:
+        raw = json.loads(content)
+    except json.JSONDecodeError:
+        raise _completion_error("invalid_json", "O modelo devolveu uma síntese em JSON inválido.") from None
+    try:
+        report = GeneratedAnalystReport.model_validate(raw)
+    except ValidationError:
+        raise _completion_error("invalid_schema", "A resposta do modelo não cumpriu o formato obrigatório da síntese.") from None
+    try:
+        _validate_references(report, evidence)
+    except ValueError:
+        raise _completion_error("invalid_evidence", "A resposta do modelo não passou a validação de referências e critérios de evidência.") from None
+    return report.model_dump()
+
 
 def generate(evidence: list[dict], target: str, runs: list[dict], question: str = "") -> tuple[dict, str]:
     if not value("GROQ_API_KEY"):
@@ -111,6 +155,10 @@ def generate(evidence: list[dict], target: str, runs: list[dict], question: str 
                "response_format": {"type": "json_schema", "json_schema": {"name": "security_analysis", "strict": model in {"openai/gpt-oss-20b", "openai/gpt-oss-120b", "qwen/qwen3.8-27b", "meta-models/muse-spark-open"}, "schema": _provider_schema()}}}
     if model == "qwen/qwen3.8-27b":
         payload.update(reasoning_format="hidden", reasoning_effort="none")
+    if value("GROQ_RESPONSE_FORMAT", "json_schema") == "json_object":
+        schema = payload["response_format"]["json_schema"]["schema"]
+        payload["response_format"] = {"type": "json_object"}
+        payload["messages"][0]["content"] = SYSTEM + "\nJSON Schema obrigatório: " + json.dumps(schema, ensure_ascii=False)
     # Conservative size estimate, not a model tokenizer. Provider limits still apply.
     # A format error does not trigger a second call in the same minute.
     while len(packed) > 1 and estimated_tokens(payload) > 7600:
@@ -119,11 +167,6 @@ def generate(evidence: list[dict], target: str, runs: list[dict], question: str 
         payload["messages"][1]["content"] = json.dumps(data, ensure_ascii=False, default=str)
     if estimated_tokens(payload) > 7600:
         raise providers.SourceError("rate_limited", "Conteúdo demasiado extenso para o orçamento conservador do plano gratuito. Não foi feita chamada IA.")
-    if value("GROQ_RESPONSE_FORMAT", "json_schema") == "json_object":
-        payload["response_format"] = {"type":"json_object"}
-        payload["messages"][0]["content"] = SYSTEM + "\nJSON Schema obrigatório: " + json.dumps(_provider_schema(), ensure_ascii=False)
-    if estimated_tokens(payload) > 7600:
-        raise providers.SourceError("rate_limited", "Formato excede o orçamento conservador. Não foi feita chamada IA.")
     providers.reserve("groq_minute", 1, minute=True)
     providers.reserve("groq", number("AI_DAILY_LIMIT", 10), daily=True)
     providers.reserve_acceptance("groq")
@@ -131,12 +174,15 @@ def generate(evidence: list[dict], target: str, runs: list[dict], question: str 
         response = providers.json_request("POST", "https://api.groq.com/openai/v1/chat/completions", headers={"Authorization": "Bearer " + value("GROQ_API_KEY")}, json=payload)
     except providers.SourceError as exc:
         if exc.diagnostics.get("reason") == "json_validation":
-            raise providers.SourceError("error", "O modelo devolveu um formato inválido. Não foi feita uma segunda chamada automática. As evidências foram preservadas; uma nova tentativa, após a renovação dos limites, consome nova quota. O administrador pode selecionar GROQ_RESPONSE_FORMAT=json_object se necessário.", exc.diagnostics) from None
+            raise _completion_error("provider_schema_rejected", "O fornecedor rejeitou o formato da resposta. Não foi feita uma segunda chamada automática.") from None
         raise
-    raw = json.loads(response["choices"][0]["message"]["content"])
-    validated = validated_report(raw, packed)
-    if validated["intelligence"] is None:
-        raise ValueError("A IA não devolveu o bloco de análise de inteligência.")
+    except httpx.TimeoutException:
+        raise _completion_error("provider_timeout", "O fornecedor não respondeu dentro do prazo.") from None
+    except (httpx.HTTPError, OSError):
+        raise _completion_error("provider_connection", "Não foi possível concluir o pedido ao fornecedor.") from None
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise _completion_error("invalid_provider_response", "O fornecedor devolveu uma resposta inválida.") from None
+    validated = _decode_completion(response, packed)
     if len(packed) < len(evidence):
         validated["limitations"] = (validated["limitations"][:9] + [f"A IA recebeu {len(packed)} de {len(evidence)} evidências, selecionadas por módulo; o anexo integral mantém os restantes resultados."])
     return validated, model

@@ -110,7 +110,9 @@ def test_new_generation_uses_full_contract_and_bounded_context(monkeypatch):
             for value in node.values(): assert_closed(value)
         elif isinstance(node, list):
             for value in node: assert_closed(value)
-    assert_closed(request["response_format"]["json_schema"]["schema"])
+    schema = request["response_format"]["json_schema"]["schema"]
+    assert_closed(schema)
+    assert schema["properties"]["intelligence"] == {"$ref": "#/$defs/IntelligenceAnalysis"}
 
 def test_combined_demo_uses_no_analyzer_or_provider(client, accounts, monkeypatch):
     monkeypatch.setattr(investigation_service, "run_website_analysis", lambda *a: pytest.fail("Demo must not scan"))

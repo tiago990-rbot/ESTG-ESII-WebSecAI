@@ -73,6 +73,10 @@ class AnalystReport(BaseModel):
     # Old persisted summaries remain readable; new generations require this block.
     intelligence: IntelligenceAnalysis | None = None
 
+class GeneratedAnalystReport(AnalystReport):
+    intelligence: IntelligenceAnalysis = Field(...)
+
+
 class Question(BaseModel):
     text: str = Field(min_length=5, max_length=500)
 

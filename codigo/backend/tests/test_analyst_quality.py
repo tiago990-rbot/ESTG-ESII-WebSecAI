@@ -68,3 +68,40 @@ def test_quota_failure_never_triggers_format_fallback(monkeypatch):
     with pytest.raises(providers.SourceError):
         ai_service.generate(case["evidence"], case["target"], case["runs"])
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    "finish_reason,content,reason",
+    [
+        ("length", '{"marker": "private-sentinel"', "output_limit"),
+        ("stop", "private-sentinel", "invalid_json"),
+        ("stop", '{"summary":"private-sentinel","observations":[],"recommendations":[],"limitations":["Fixture"],"intelligence":null}', "invalid_schema"),
+    ],
+)
+def test_invalid_completion_preserves_evidence_and_pdf(client, accounts, monkeypatch, caplog, finish_reason, content, reason):
+    monkeypatch.setenv("GROQ_API_KEY", "synthetic")
+    item = providers.item("public_reference", "Referência fictícia", "Dados simulados para validar a exportação.")
+    monkeypatch.setattr(providers, "osint", lambda *args: providers.Result("success", "Simulação", [item]))
+    calls = []
+
+    def respond(*args, **kwargs):
+        calls.append(True)
+        return {"choices": [{"finish_reason": finish_reason, "message": {"content": content}}]}
+
+    monkeypatch.setattr(providers, "json_request", respond)
+    owner, other = accounts
+    response = client.post("/api/v1/investigations", json={"target": "example.com"}, headers=owner)
+    assert response.status_code == 202
+    path = "/api/v1/investigations/" + response.json()["id"]
+    investigation = client.get(path, headers=owner).json()
+    run = next(run for run in investigation["runs"] if run["provider"] == "ai")
+    assert run["status"] == "error" and "As evidências foram preservadas." in run["message"]
+    assert "private-sentinel" not in json.dumps(investigation)
+    assert f"ti_synthesis_failed reason={reason}" in caplog.text
+    assert "private-sentinel" not in caplog.text
+    assert any(entry["title"] == item["title"] for entry in investigation["evidence"])
+    assert not investigation["reports"]
+    exported = client.get(path + "/report", headers=owner)
+    assert exported.status_code == 200 and exported.content.startswith(b"%PDF-")
+    assert client.get(path + "/report", headers=other).status_code == 404
+    assert len(calls) == 1

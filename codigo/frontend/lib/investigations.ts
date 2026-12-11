@@ -1,4 +1,4 @@
-import { request, getToken, API_BASE } from "./api";
+import { downloadPdf, request } from "./api";
 
 export type ProviderAvailability = { configured: boolean; ready: boolean; availability_state: "future" | "disabled" | "not_configured" | "blocked" | "ready"; blocked_reasons: string[]; blocks: { code: string; message: string; reset_at: string | null }[] };
 export type Provider = Partial<ProviderAvailability> & { id: string; name: string; configured: boolean; purpose: string; implemented: boolean; access_requirement: string; setup_note: string; documentation_url: string; group?: string; ready?: boolean };
@@ -44,13 +44,8 @@ export const investigations = {
   remove: (id: string) => request<void>("/api/v1/investigations/" + id, { method: "DELETE" }),
 };
 
-export async function downloadInvestigation(id: string) {
-  const response = await fetch(API_BASE + "/api/v1/investigations/" + id + "/report", { headers: { Authorization: "Bearer " + (getToken() || "") } });
-  if (!response.ok) throw new Error("Não foi possível exportar o relatório.");
-  const url = URL.createObjectURL(await response.blob());
-  const link = document.createElement("a");
-  link.href = url; link.download = "websecai-" + id + ".pdf";
-  document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
+export function downloadInvestigation(id: string) {
+  return downloadPdf(`/api/v1/investigations/${id}/report`, `websecai-${id}.pdf`, "Não foi possível exportar o relatório.");
 }
 
 const labels: Record<string, string> = {

@@ -1,4 +1,4 @@
-import {request,API_BASE,getToken} from './api';
+import {downloadPdf,request} from './api';
 export type LabFile={path:string;content:string;lines:number;sha256:string;redacted:boolean};
 export type LabFinding={id:string;tool:string;origin:string;retained_from_earlier_attempt?:boolean;rule:string;title:string;description:string;severity:string;confidence:string;path:string;line:number;end_line:number;line_known:boolean;snippet:string;recommendation:string;regression_test:string;related_paths:string[];review:{sequence:number;status:string;note:string;actor_id?:number}};
 export type LabRun={id:string;tool:string;version:string;status:string;created_at:string;report:{findings?:LabFinding[];summary?:string;message?:string;limitations?:string[];provenance?:string;selection?:{path:string;included_lines:number;total_lines:number}[];priorities?:string[];correlations?:{finding_ids:string[];explanation:string;validation:string}[]}};
@@ -17,8 +17,6 @@ export const lab={
  cancel:(id:string,runId:string)=>request('/api/v1/lab/'+id+'/runs/'+runId+'/cancel',{method:'POST'}),
  remove:(id:string)=>request<void>('/api/v1/lab/'+id,{method:'DELETE'}),
 };
-export async function downloadLab(id:string){
- const response=await fetch(API_BASE+'/api/v1/lab/'+id+'/report',{headers:{Authorization:'Bearer '+(getToken()||'')}});
- if(!response.ok)throw new Error('Não foi possível gerar o PDF.');
- const url=URL.createObjectURL(await response.blob());const a=document.createElement('a');a.href=url;a.download='websecai-code-'+id+'.pdf';document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);
+export function downloadLab(id: string) {
+  return downloadPdf(`/api/v1/lab/${id}/report`, `websecai-code-${id}.pdf`, "Não foi possível gerar o PDF.");
 }

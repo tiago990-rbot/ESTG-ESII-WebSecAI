@@ -5,7 +5,7 @@ from io import BytesIO
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak, Flowable
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, KeepTogether, Flowable
 from app.services.investigation_pdf import draw_eye, date_label, INK, TEAL, MUTED, PALE, LINE
 
 class SourceChart(Flowable):
@@ -59,7 +59,11 @@ def lab_pdf(snapshot):
         rows.append([p(r['tool']+' / '+r['version'],'small'),p(r['status']+' · '+r['report'].get('provenance','processamento local'),'small'),p(date_label(r['created_at']),'small')])
     if len(rows)==1:rows.append([p('Nenhum motor','small'),p('Código recebido, sem análise executada.','small'),p('-','small')])
     table=Table(rows,colWidths=[125,240,125],repeatRows=1,hAlign='LEFT');table.setStyle(TableStyle([('VALIGN',(0,0),(-1,-1),'TOP'),('LINEBELOW',(0,0),(-1,0),1,LINE),('BOTTOMPADDING',(0,0),(-1,-1),8)]));story.append(table)
-    story += [p('Mapa de relações observadas','h'),RelationshipMap(findings),p('Mostra até oito ficheiros; todos os achados constam do anexo.','small')]
+    story.append(KeepTogether([
+        p('Mapa de relações observadas','h'),
+        RelationshipMap(findings),
+        p('Mostra até oito ficheiros; todos os achados constam do anexo.','small'),
+    ]))
     if synthesis:
         report=synthesis['report']
         story.append(p('Prioridades e correlações da IA','h'))
@@ -69,7 +73,7 @@ def lab_pdf(snapshot):
             refs=', '.join(str(index.get(i,'histórico')) for i in relation['finding_ids'])
             story.extend([p('Achados '+refs,'sub'),p(relation['explanation']),p('Como validar: '+relation['validation'])])
         for note in report['limitations']:story.append(p(note,'small'))
-    story.append(PageBreak());story.append(p('Achados e validação humana','title'))
+    story.append(p('Achados e validação humana','h'))
     if not findings:story.append(p('Sem achados disponíveis na seleção atual. Consulte o histórico e os estados dos motores; isto não comprova segurança.'))
     for i,f in enumerate(findings,1):
         story.extend([p(f'{i:02d} / {f["title"]}','h'),p(f'{f["severity"].upper()} · {f["tool"]} · '+('Hipótese IA' if f['origin']=='ai_hypothesis' else 'Importação de scanner'),'sub'),

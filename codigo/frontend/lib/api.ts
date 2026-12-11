@@ -92,19 +92,29 @@ export const api = {
   comparison: (id: string | number) => request<ScanComparison>(`/api/v1/scans/${id}/comparison`),
 };
 
-export async function downloadReport(scanId: number | string) {
+export async function downloadPdf(path: string, filename: string, failureMessage: string) {
   const headers = new Headers();
   const token = getToken();
   if (token) headers.set("Authorization", `Bearer ${token}`);
-  const response = await fetch(`${API_BASE}/api/v1/scans/${scanId}/report`, { headers });
-  if (!response.ok) throw new Error("Não foi possível gerar o PDF");
+  const response = await fetch(`${API_BASE}${path}`, { headers, cache: "no-store" });
+  if (!response.ok || response.headers.get("content-type")?.split(";", 1)[0] !== "application/pdf") {
+    throw new Error(failureMessage);
+  }
   const blob = await response.blob();
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `websec-check-${scanId}.pdf`;
+  link.download = filename;
   document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
+  try {
+    link.click();
+  } finally {
+    link.remove();
+    // The browser may start reading the URL after the click handler returns.
+    window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  }
+}
+
+export function downloadReport(scanId: number | string) {
+  return downloadPdf(`/api/v1/scans/${scanId}/report`, `websec-check-${scanId}.pdf`, "Não foi possível gerar o PDF");
 }
