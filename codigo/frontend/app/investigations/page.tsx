@@ -25,6 +25,7 @@ function Workspace() {
   const [historyQuery, setHistoryQuery] = useState("");
   const [historyStatus, setHistoryStatus] = useState("all");
   const [sourcesOpen, setSourcesOpen] = useState(false);
+  const optionalProviders = providers.filter((provider) => provider.group === "optional");
 
   useEffect(() => {
     let active = true;
@@ -42,7 +43,10 @@ function Workspace() {
   async function start(demo: boolean) {
     setBusy(true); setError("");
     try {
-      const result = await investigations.create({ kind, target, organization, product, message, technical: kind === "domain" && technical, authorized, demo, optional_sources: optionalSources });
+      const selectedSources = demo ? [] : optionalProviders
+        .filter((provider) => provider.ready && optionalSources.includes(provider.id))
+        .map((provider) => provider.id);
+      const result = await investigations.create({ kind, target, organization, product, message, technical: kind === "domain" && technical, authorized, demo, optional_sources: selectedSources });
       router.push("/investigations/" + result.id);
     } catch (e) { setError(errorMessage(e)); setBusy(false); }
   }
@@ -57,7 +61,42 @@ function Workspace() {
     {error ? <p className="error" role="alert">{error}</p> : null}
 
     <div className="wb-startGrid"><section className="card investigationForm" aria-labelledby="new-investigation-heading"><div className="sectionHeading"><div><span className="eyebrow">01 / Ponto de partida</span><h2 id="new-investigation-heading">O que vamos investigar?</h2></div></div><div className="modeSelector" aria-label="Tipo de investigação"><button type="button" aria-pressed={kind === "domain"} className={kind === "domain" ? "mode active" : "mode"} onClick={() => setKind("domain")}><span aria-hidden="true">◎</span> Domínio ou link</button><button type="button" aria-pressed={kind === "message"} className={kind === "message" ? "mode active" : "mode"} onClick={() => setKind("message")}><span aria-hidden="true">≋</span> Mensagem suspeita</button></div>
-      <form onSubmit={submit} className="form"><fieldset className="wb-disclosure"><legend>Fontes opcionais — desativadas por predefinição</legend><p className="muted smallNote">Seleciona apenas as fontes de que precisas. A escolha não configura credenciais nem garante acesso.</p>{providers.filter((provider) => provider.group === "optional").map((provider) => <label className="checkLabel" key={provider.id}><input type="checkbox" checked={optionalSources.includes(provider.id)} onChange={(event) => setOptionalSources((selected) => event.target.checked ? [...selected, provider.id] : selected.filter((id) => id !== provider.id))} />{provider.name} · {availabilityLabel(provider)}</label>)}</fieldset>{kind === "domain" ? <><label htmlFor="target">Domínio ou URL público</label><div className="wb-targetInput"><span aria-hidden="true">◎</span><input id="target" className="input" placeholder="exemplo.pt" value={target} onChange={(event) => setTarget(event.target.value)} maxLength={2000} required autoCapitalize="none" spellCheck={false} /></div><fieldset className="wb-scopePicker"><legend>Âmbito do dossiê</legend><div><button type="button" aria-pressed={!technical} onClick={() => { setTechnical(false); setAuthorized(false); }}><strong>Investigação pública</strong><span>Notícias, indicadores e fontes. Sem pedidos técnicos ao alvo.</span></button><button type="button" aria-pressed={technical} onClick={() => setTechnical(true)}><strong>Dossiê completo</strong><span>Threat Intelligence + análise técnica + relatório integrado.</span></button></div></fieldset>{technical ? <label className="checkLabel wb-authorization"><input type="checkbox" checked={authorized} required onChange={(event) => setAuthorized(event.target.checked)} /> Confirmo que o website é meu ou que tenho autorização para as verificações técnicas.</label> : null}<p className="muted smallNote">{technical ? "O modo completo envia pedidos técnicos ao website autorizado. A IA cruza os resultados recolhidos; a exportação não repete a pesquisa." : "A pesquisa de inteligência não visita automaticamente o alvo."} Parâmetros de consulta e fragmentos do URL são omitidos. A demonstração usa sempre dados fictícios e não visita o alvo.</p><details className="wb-disclosure"><summary>Refinar contexto e verificações <span className="muted">· opcional</span></summary><div className="form wb-options"><label htmlFor="organization">Nome da organização</label><input id="organization" className="input" placeholder="Ajuda a distinguir organizações com nomes semelhantes" value={organization} onChange={(event) => setOrganization(event.target.value)} maxLength={150} /><label htmlFor="product">Produto tecnológico conhecido</label><input id="product" className="input" placeholder="Por exemplo: WordPress" value={product} onChange={(event) => setProduct(event.target.value)} maxLength={80} /><p className="muted smallNote">Filtra candidatos KEV; não confirma versões afetadas.</p></div></details></> : <><label htmlFor="message">Texto da mensagem</label><textarea id="message" className="input messageInput" placeholder="Cola uma mensagem de exemplo, removendo informação pessoal ou confidencial." value={message} onChange={(event) => setMessage(event.target.value)} minLength={10} maxLength={8000} required /><p className="muted smallNote">O texto integral não fica no histórico. São guardados sinais e URLs normalizados; os links não são abertos.</p></>}
+      <form onSubmit={submit} className="form">
+        {kind === "domain" ? <><label htmlFor="target">Domínio ou URL público</label><div className="wb-targetInput"><span aria-hidden="true">◎</span><input id="target" className="input" placeholder="exemplo.pt" value={target} onChange={(event) => setTarget(event.target.value)} maxLength={2000} required autoCapitalize="none" spellCheck={false} /></div><fieldset className="wb-scopePicker"><legend>Âmbito do dossiê</legend><div><button type="button" aria-pressed={!technical} onClick={() => { setTechnical(false); setAuthorized(false); }}><strong>Investigação pública</strong><span>Notícias, indicadores e fontes. Sem pedidos técnicos ao alvo.</span></button><button type="button" aria-pressed={technical} onClick={() => setTechnical(true)}><strong>Dossiê completo</strong><span>Threat Intelligence + análise técnica + relatório integrado.</span></button></div></fieldset>{technical ? <label className="checkLabel wb-authorization"><input type="checkbox" checked={authorized} required onChange={(event) => setAuthorized(event.target.checked)} /> Confirmo que o website é meu ou que tenho autorização para as verificações técnicas.</label> : null}<p className="muted smallNote">{technical ? "O modo completo envia pedidos técnicos ao website autorizado. A IA cruza os resultados recolhidos; a exportação não repete a pesquisa." : "A pesquisa de inteligência não visita automaticamente o alvo."} Parâmetros de consulta e fragmentos do URL são omitidos. A demonstração usa sempre dados fictícios e não visita o alvo.</p><details className="wb-disclosure"><summary>Refinar contexto e verificações <span className="muted">· opcional</span></summary><div className="form wb-options"><label htmlFor="organization">Nome da organização</label><input id="organization" className="input" placeholder="Ajuda a distinguir organizações com nomes semelhantes" value={organization} onChange={(event) => setOrganization(event.target.value)} maxLength={150} /><label htmlFor="product">Produto tecnológico conhecido</label><input id="product" className="input" placeholder="Por exemplo: WordPress" value={product} onChange={(event) => setProduct(event.target.value)} maxLength={80} /><p className="muted smallNote">Filtra candidatos KEV; não confirma versões afetadas.</p></div></details></> : <><label htmlFor="message">Texto da mensagem</label><textarea id="message" className="input messageInput" placeholder="Cola uma mensagem de exemplo, removendo informação pessoal ou confidencial." value={message} onChange={(event) => setMessage(event.target.value)} minLength={10} maxLength={8000} required /><p className="muted smallNote">O texto integral não fica no histórico. São guardados sinais e URLs normalizados; os links não são abertos.</p></>}
+
+        <fieldset className="wb-optionalSources" aria-describedby="optional-source-help">
+          <legend>Fontes opcionais</legend>
+          <p id="optional-source-help" className="muted smallNote">Escolhe as fontes que queres consultar neste dossiê.</p>
+          {loading ? <p className="muted smallNote" role="status">A verificar as fontes disponíveis…</p> :
+            optionalProviders.length ? <ul>
+              {optionalProviders.map((provider) => {
+                const ready = provider.ready === true;
+                const noteId = "optional-source-" + provider.id;
+                const note = provider.availability_state === "blocked"
+                  ? provider.blocked_reasons?.join(" ") || provider.setup_note
+                  : provider.setup_note;
+                return <li key={provider.id}>
+                  <label className="checkLabel">
+                    <input
+                      type="checkbox"
+                      disabled={!ready || busy}
+                      checked={ready && optionalSources.includes(provider.id)}
+                      aria-describedby={!ready ? noteId : undefined}
+                      onChange={(event) => {
+                        const checked = event.currentTarget.checked;
+                        setOptionalSources((selected) => checked ? [...selected, provider.id] : selected.filter((id) => id !== provider.id));
+                      }}
+                    />
+                    {provider.name}
+                  </label>
+                  {!ready ? <p className="wb-optionalSourceNote" id={noteId}>
+                    <strong>{provider.availability_state === "disabled" ? "Inativa nesta instalação" : availabilityLabel(provider)}.</strong> {note}
+                  </p> : null}
+                </li>;
+              })}
+            </ul> : <p className="muted smallNote">Não foi possível obter a lista de fontes opcionais.</p>}
+          {optionalProviders.length ? <a className="sourceLink" href="#sources-heading" onClick={() => setSourcesOpen(true)}>Ver a configuração das fontes</a> : null}
+        </fieldset>
       <div className="actions"><button className="btn primary" disabled={busy || loading} type="submit">{busy ? "A criar dossiê…" : "Iniciar investigação →"}</button>{demoEnabled ? <button className="btn wb-ghost" disabled={busy} type="button" onClick={() => void start(true)}>Explorar demonstração</button> : null}</div></form>
     </section><aside className="wb-processCard"><span className="eyebrow">Um percurso rastreável</span><h2>Da pergunta<br />à evidência.</h2><ol><li><span>01</span><div><strong>Recolher</strong><p>Notícias, fontes de ameaças e referências públicas, conforme os acessos.</p></div></li><li><span>02</span><div><strong>Explorar</strong><p>Filtra as pistas, percorre a cronologia e abre o mapa de proveniência.</p></div></li><li><span>03</span><div><strong>Interpretar</strong><p>Uma síntese com referências e limites claros, quando a IA está disponível.</p></div></li></ol><Link className="sourceLink" href="/dashboard">Só precisas de verificações técnicas? ↗</Link></aside></div>
 

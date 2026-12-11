@@ -97,6 +97,23 @@ def test_provider_status_separates_configured_and_ready_without_external_request
     assert ai["availability_state"] == "blocked" and ai["blocks"][0]["code"] == "acceptance"
 
 
+def test_public_hibp_catalog_can_be_enabled_without_verified_account_access(client, accounts, monkeypatch):
+    def statuses():
+        response = client.get("/api/v1/investigations/providers", headers=accounts[0])
+        assert response.status_code == 200
+        return {row["id"]: row for row in response.json()["providers"]}
+
+    before = statuses()
+    assert before["hibp_catalog"]["availability_state"] == "disabled"
+    monkeypatch.setenv("HIBP_CATALOG_DAILY_LIMIT", "1")
+    after = statuses()
+    assert after["hibp_catalog"]["ready"]
+    assert after["hibp_catalog"]["internal"][0]["remaining"] == 1
+    assert after["exposure"]["availability_state"] == "disabled"
+    with SessionLocal() as db:
+        assert db.scalars(select(Usage).where(Usage.provider == "hibp_catalog")).first() is None
+
+
 def test_demo_stays_current_and_does_not_inherit_live_quota_warnings(client, accounts):
     result = client.post("/api/v1/investigations", json={"demo":True,"technical":True}, headers=accounts[0])
     path = "/api/v1/investigations/" + result.json()["id"]

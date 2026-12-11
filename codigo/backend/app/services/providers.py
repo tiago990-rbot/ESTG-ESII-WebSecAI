@@ -309,11 +309,11 @@ def configuration():
     ]
     requirements = {
         "urlhaus": ("account_key", "Requer conta e Auth-Key no URLhaus. Existe acesso gratuito sujeito às condições do fornecedor.", "https://urlhaus-api.abuse.ch/"),
-        "phishtank": ("account_key", "Opcional: chave existente ou modo anónimo explicitamente ativado, limitado e sujeito a cache. Sem ativação não há consultas.", "https://phishtank.org/api_info.php"),
+        "phishtank": ("account_key", "Requer um limite diário e uma chave ou a ativação do modo sem chave pelo responsável.", "https://phishtank.org/api_info.php"),
         "osint": ("account_key", "Conta Tavily e chave privada. Pesquisas limitadas pela quota local e pelo plano escolhido.", "https://docs.tavily.com/documentation/api-credits"),
         "kev": ("none", "Catálogo público, sem conta. Os alertas gerais não comprovam um ataque ao domínio.", "https://www.cisa.gov/known-exploited-vulnerabilities-catalog"),
         "ai": ("account_key", "Conta Groq e chave privada. A existência da configuração não comprova a qualidade das respostas.", "https://console.groq.com/docs/quickstart"),
-        "exposure": ("subscription_verified_domain", "Opcional: subscrição HIBP e domínio verificado. Abrange contas desse domínio; não pesquisa passwords em texto.", "https://haveibeenpwned.com/API/v3"),
+        "exposure": ("subscription_verified_domain", "Requer subscrição HIBP elegível, chave, domínio verificado e um limite diário. Devolve contagens de contas desse domínio.", "https://haveibeenpwned.com/API/v3"),
         "intelx": ("not_implemented", "Extensão futura sem integração ativa. Adicionar uma chave não ativa este módulo; a utilização num produto depende de licença adequada.", "https://intelx.io/product"),
     }
     for row in rows:
@@ -324,8 +324,8 @@ def configuration():
         if row["id"] in {"ai", "osint"}:
             row.update(local_limit=limit, limit_period="day_utc" if row["id"] == "ai" else "month_utc", shared_limit=True)
     for name, label, configured, note, docs in [
-        ("hibp_catalog", "HIBP — metadados públicos", number("HIBP_CATALOG_DAILY_LIMIT", 0) > 0, "Catálogo público de fugas por website, sem emails nem passwords. Distinto da API paga de contas de domínios verificados. Limite local obrigatório.", "https://haveibeenpwned.com/API/v3"),
-        ("urlscan", "urlscan — pesquisa passiva", bool(value("URLSCAN_API_KEY")) and number("URLSCAN_DAILY_LIMIT", 0) > 0, "Apenas scans públicos existentes; nunca submete um novo scan. Chave e quotas Free a confirmar antes de ativar.", "https://docs.urlscan.io/pages/search-api-reference"),
+        ("hibp_catalog", "HIBP — metadados públicos", number("HIBP_CATALOG_DAILY_LIMIT", 0) > 0, "Catálogo público por website, sem emails nem passwords. O responsável define o limite diário. Não requer chave.", "https://haveibeenpwned.com/API/v3"),
+        ("urlscan", "urlscan — pesquisa passiva", bool(value("URLSCAN_API_KEY")) and number("URLSCAN_DAILY_LIMIT", 0) > 0, "Requer uma chave e um limite diário. Pesquisa scans públicos já existentes.", "https://docs.urlscan.io/pages/search-api-reference"),
     ]:
         rows.append(dict(id=name, name=label, configured=configured, ready=configured, purpose=note, group="optional", implemented=True, access_requirement="key_and_free_quota" if name == "urlscan" else "public_catalogue_opt_in", setup_note=note, documentation_url=docs))
     return rows

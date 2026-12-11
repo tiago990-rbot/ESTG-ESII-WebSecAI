@@ -74,6 +74,15 @@ summary:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline:
 .wb-disclosure[open] > summary { margin-bottom: 18px; }
 .wb-disclosure > p { line-height: 1.7; }
 .wb-options { margin-top: 20px; }
+.wb-optionalSources { min-inline-size: 0; margin: 0; border: 1px solid var(--border); border-radius: 12px; padding: 10px 14px 14px; }
+.wb-optionalSources legend { padding-inline: 5px; font-size: 14px; font-weight: 600; }
+.wb-optionalSources ul { list-style: none; margin: 0 0 9px; padding: 0; }
+.wb-optionalSources li { padding-block: 8px; }
+.wb-optionalSources li + li { border-top: 1px solid var(--border); }
+.wb-optionalSources .checkLabel { align-items: center; }
+.wb-optionalSources .checkLabel:has(input:enabled) { min-block-size: 44px; cursor: pointer; }
+.wb-optionalSources input:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
+.wb-optionalSourceNote { margin: 4px 0 0; padding-inline-start: 30px; color: var(--muted); font-size: 12px; line-height: 1.55; }
 .wb-loading { min-height: 45vh; display: grid; place-content: center; justify-items: center; }
 .wb-loading .eyeMark { width: 74px; height: 60px; }
 
