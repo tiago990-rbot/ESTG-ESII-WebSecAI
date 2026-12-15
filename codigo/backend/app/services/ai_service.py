@@ -167,11 +167,8 @@ def generate(evidence: list[dict], target: str, runs: list[dict], question: str 
         payload["messages"][1]["content"] = json.dumps(data, ensure_ascii=False, default=str)
     if estimated_tokens(payload) > 7600:
         raise providers.SourceError("rate_limited", "Conteúdo demasiado extenso para o orçamento conservador do plano gratuito. Não foi feita chamada IA.")
-    providers.reserve("groq_minute", 1, minute=True)
-    providers.reserve("groq", number("AI_DAILY_LIMIT", 10), daily=True)
-    providers.reserve_acceptance("groq")
     try:
-        response = providers.json_request("POST", "https://api.groq.com/openai/v1/chat/completions", headers={"Authorization": "Bearer " + value("GROQ_API_KEY")}, json=payload)
+        response = request_groq(payload)
     except providers.SourceError as exc:
         if exc.diagnostics.get("reason") == "json_validation":
             raise _completion_error("provider_schema_rejected", "O fornecedor rejeitou o formato da resposta. Não foi feita uma segunda chamada automática.") from None
@@ -186,6 +183,16 @@ def generate(evidence: list[dict], target: str, runs: list[dict], question: str 
     if len(packed) < len(evidence):
         validated["limitations"] = (validated["limitations"][:9] + [f"A IA recebeu {len(packed)} de {len(evidence)} evidências, selecionadas por módulo; o anexo integral mantém os restantes resultados."])
     return validated, model
+
+
+def request_groq(payload):
+    providers.reserve("groq_minute", 1, minute=True)
+    providers.reserve("groq", number("AI_DAILY_LIMIT", 10), daily=True)
+    providers.reserve_acceptance("groq")
+    return providers.json_request(
+        "POST", "https://api.groq.com/openai/v1/chat/completions",
+        headers={"Authorization": "Bearer " + value("GROQ_API_KEY")}, json=payload,
+    )
 
 
 def estimated_tokens(payload):

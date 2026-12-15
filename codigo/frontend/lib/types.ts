@@ -28,6 +28,17 @@ export type ScanListItem = {
 export type ScanDetail = ScanListItem & {
   details: Record<string, any>;
   findings: Finding[];
+  ai_explanations?: {
+    model: string;
+    created_at: string;
+    items: {
+      check_id: string;
+      label: string;
+      observation: string;
+      explanation: string;
+      next_step: string;
+    }[];
+  } | null;
 };
 
 export type ScanStats = {

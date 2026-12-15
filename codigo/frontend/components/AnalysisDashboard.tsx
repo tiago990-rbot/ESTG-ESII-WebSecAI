@@ -1,5 +1,6 @@
 import type { ScanDetail } from "@/lib/types";
 import { formatDate } from "@/lib/scan-helpers";
+import TlsMeasurements from "./TlsMeasurements";
 
 function yesNo(value: boolean | null | undefined) {
   if (value === true) return { label: "Sim", className: "status ok" };
@@ -103,6 +104,7 @@ export default function AnalysisDashboard({ scan }: { scan: ScanDetail }) {
           <InfoRow label="Emissor" value={tls.issuer} />
           <InfoRow label="Válido até" value={formatDate(tls.valid_to)} />
           <InfoRow label="Dias restantes" value={tls.days_remaining} />
+          <TlsMeasurements value={tls} />
           <ErrorBox error={tls.error} />
         </section>
 

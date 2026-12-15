@@ -9,6 +9,7 @@ import EvidenceCard from "./EvidenceCard";
 import EvidenceTimeline from "./EvidenceTimeline";
 import EyeMark from "./EyeMark";
 import IntelligenceBrief, { intelligenceQuestions } from "./IntelligenceBrief";
+import TlsMeasurements from "./TlsMeasurements";
 
 const EvidenceGraph = dynamic(() => import("./EvidenceGraph"), { ssr: false, loading: () => <p role="status" className="muted">A construir o mapa de proveniência…</p> });
 const views = [
@@ -154,7 +155,27 @@ export default function InvestigationDetail({ id }: { id: string }) {
         <div className="wb-twoColumns"><section className="card"><span className="eyebrow">Limites da pesquisa</span><h2>Antes de tirar conclusões</h2>{data.coverage_summary ? <ul className="wb-readableList">{data.coverage_summary.notes.map((note, index) => <li key={index}>{note}</li>)}</ul> : <p className="muted">Consulta os módulos executados para avaliar a cobertura.</p>}<p className="muted smallNote">Explicação por regras locais. Não é uma análise produzida por IA.</p>{data.status === "partial" ? <button type="button" className="sourceLink wb-textButton" onClick={() => changeView("sources")}>Ver cobertura incompleta e acessos →</button> : null}</section><section className="card aiSection"><EyeMark className="wb-miniEye" /><span className="eyebrow">Interpretação com referências</span><h2>{data.is_demo ? "Exemplo de síntese" : "Assistente IA"}</h2><p className="wb-summaryPreview">{latest?.report.summary || "A síntese ficará aqui quando o respetivo módulo produzir um resultado. As evidências continuam acessíveis sem IA."}</p>{latest && !latest.is_current ? <p className="notice">A síntese está desatualizada em relação à recolha atual.</p> : null}<button className="btn" type="button" onClick={() => changeView("ai")}>Abrir análise e referências →</button></section></div>
         {data.message_analysis ? <section className="card"><span className="eyebrow">Regras locais · mensagem</span><h2>Sinais a rever</h2><p className="muted">{data.message_analysis.limitation}</p>{data.message_analysis.signals.length ? <ul className="wb-readableList">{data.message_analysis.signals.map((signal) => <li key={signal.code}>{signal.description}</li>)}</ul> : <p>Sem sinais nas regras implementadas. O resultado é inconclusivo.</p>}<p>{data.message_analysis.links.length} URL(s) normalizado(s). Os links não foram visitados.</p></section> : null}
         {data.incident_grouping ? <section className="card"><div className="sectionHeading"><div><span className="eyebrow">Associações candidatas</span><h2>Referências que merecem ser cruzadas</h2></div><span className="wb-tag">{data.incident_grouping.groups.length} grupos</span></div><p className="muted">{data.incident_grouping.limitation}</p>{data.incident_grouping.groups.length ? data.incident_grouping.groups.map((group) => <details className="wb-disclosure" key={group.id}><summary>{group.evidence_ids.length} referências candidatas · {group.event_at ? dateLabel(group.event_at) : "Mesma ligação de origem"}</summary><p>{group.note}</p><Citations ids={group.evidence_ids} evidence={allEvidence} onEvidence={revealEvidence} /></details>) : <p>As referências mantêm-se separadas: não existem critérios suficientes para as agrupar.</p>}<p className="muted smallNote">{data.incident_grouping.ungrouped_evidence_ids.length} referência(s) sem agrupamento. Estes grupos não confirmam um incidente nem a sua relação com o alvo.</p></section> : null}
-        {data.technical ? <section className="card"><div className="sectionHeading"><div><span className="eyebrow">Dimensão técnica</span><h2>Postura de configuração</h2></div><strong className="wb-score">{data.technical.score}<span>/100</span></strong></div><p>{data.technical.summary}</p><p className="notice">Score académico de configuração, separado da reputação e das referências a incidentes.</p><details className="wb-disclosure"><summary>Examinar {data.technical.findings.length} verificações técnicas</summary>{data.technical.findings.map((finding, index) => <div className="technicalFinding" key={index}><h3>{finding.title}</h3><p>{finding.description}</p><p className="muted">{finding.recommendation}</p></div>)}</details></section> : null}
+        {data.technical ? (
+          <section className="card">
+            <div className="sectionHeading">
+              <div><span className="eyebrow">Dimensão técnica</span><h2>Postura de configuração</h2></div>
+              <strong className="wb-score">{data.technical.score}<span>/100</span></strong>
+            </div>
+            <p>{data.technical.summary}</p>
+            <p className="notice">Score académico de configuração, separado da reputação e das referências a incidentes.</p>
+            <TlsMeasurements value={data.technical.details?.tls} />
+            <details className="wb-disclosure">
+              <summary>Examinar {data.technical.findings.length} verificações técnicas</summary>
+              {data.technical.findings.map((finding, index) => (
+                <div className="technicalFinding" key={index}>
+                  <h3>{finding.title}</h3>
+                  <p>{finding.description}</p>
+                  <p className="muted">{finding.recommendation}</p>
+                </div>
+              ))}
+            </details>
+          </section>
+        ) : null}
         {comparison ? <section className="card"><span className="eyebrow">Continuidade</span><h2>O que mudou desde a última recolha?</h2><p className="muted">{comparison.message}</p>{comparison.previous_id ? <><Link className="sourceLink" href={"/investigations/" + comparison.previous_id}>Consultar investigação anterior ↗</Link><p>{comparison.added.length} evidência(s) nova(s) · {comparison.removed.length} deixou/deixaram de constar da recolha.</p></> : null}</section> : null}
       </div> : null}
 

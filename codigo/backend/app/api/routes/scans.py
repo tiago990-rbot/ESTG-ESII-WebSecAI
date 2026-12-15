@@ -1,5 +1,7 @@
 from collections import Counter
+import json
 from fastapi import APIRouter, Depends, HTTPException, Response
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from app.core.security import get_current_user
@@ -9,7 +11,10 @@ from app.models.scan import Scan
 from app.models.user import User
 from app.schemas.scan import ScanComparison, ScanCreate, ScanCreated, ScanDetail, ScanListItem, ScanStats
 from app.services.report_service import generate_scan_pdf
-from app.services.scan_service import create_scan, scan_to_detail
+from app.services.providers import SourceError
+from app.services.quotas import require_available
+from app.services.scan_explanations import generate_explanations, scan_checks
+from app.services.scan_service import create_scan, saved_explanations, scan_to_detail, stored_scan_details
 
 router = APIRouter(prefix="/api/v1/scans", tags=["scans"])
 
@@ -109,6 +114,37 @@ def compare_scan(scan_id: int, db: Session = Depends(get_db), current_user: User
         findings_delta=current_findings - previous_findings,
         message="Comparação calculada com a análise anterior do mesmo domínio.",
     )
+
+
+@router.post("/{scan_id}/explanations", response_model=ScanDetail)
+def explain_scan(scan_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    scan = _get_user_scan_or_404(db, current_user, scan_id)
+    details = stored_scan_details(scan)
+    if saved_explanations(details) is not None:
+        return scan_to_detail(scan)
+    checks = scan_checks(details)
+    if not any(item["observation"] != "Por confirmar" for item in checks):
+        raise HTTPException(422, "Esta análise não tem medições suficientes para gerar explicações.")
+    require_available(current_user, "ai", session=db)
+    user_id, original = current_user.id, scan.details_json
+    # Never hold the read transaction open during an external request.
+    db.rollback()
+    try:
+        report = generate_explanations(checks)
+    except SourceError as exc:
+        status = 429 if exc.status == "rate_limited" else 503
+        raise HTTPException(status, exc.message) from None
+    details["ai_explanations"] = report.model_dump(mode="json")
+    changed = db.execute(
+        update(Scan)
+        .where(Scan.id == scan_id, Scan.user_id == user_id, Scan.details_json == original)
+        .values(details_json=json.dumps(details, ensure_ascii=False))
+    ).rowcount
+    db.commit()
+    scan = _get_user_scan_or_404(db, current_user, scan_id)
+    if not changed and saved_explanations(stored_scan_details(scan)) is None:
+        raise HTTPException(409, "A análise mudou durante o pedido. Consulte o resultado atualizado.")
+    return scan_to_detail(scan)
 
 
 @router.get("/{scan_id}/report")

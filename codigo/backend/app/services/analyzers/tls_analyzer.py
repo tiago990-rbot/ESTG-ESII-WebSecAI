@@ -1,7 +1,29 @@
-import socket
+import hashlib
 import ssl
 from datetime import datetime, timezone
 from app.core.targets import connect_public
+
+
+def _verified_chain(ssock: ssl.SSLSocket) -> list[str] | None:
+    """Identify the verified certificates in order from leaf to trust anchor."""
+    try:
+        get_chain = getattr(ssock, "get_verified_chain", None)
+        if get_chain is not None:
+            chain = get_chain()
+        else:
+            # CPython 3.12 exposes the same verified OpenSSL chain internally.
+            legacy = getattr(getattr(ssock, "_sslobj", None), "get_verified_chain", None)
+            if legacy is None:
+                return None
+            chain = [ssl.PEM_cert_to_DER_cert(cert.public_bytes()) for cert in legacy()]
+        return [hashlib.sha256(cert).hexdigest() for cert in chain] or None
+    except (AttributeError, OSError, TypeError, ValueError):
+        # Chain collection is optional metadata; it cannot change the handshake verdict.
+        return None
+
+
+def _certificate_time(value: str | None) -> datetime | None:
+    return datetime.fromtimestamp(ssl.cert_time_to_seconds(value), tz=timezone.utc) if value else None
 
 
 def analyze_tls(domain: str) -> dict:
@@ -15,6 +37,8 @@ def analyze_tls(domain: str) -> dict:
         "days_remaining": None,
         "expired": None,
         "hostname_match": None,
+        "protocol": None,
+        "verified_chain_sha256": None,
         "error": None,
     }
     try:
@@ -22,6 +46,8 @@ def analyze_tls(domain: str) -> dict:
         with connect_public(domain, 443) as sock:
             with context.wrap_socket(sock, server_hostname=domain) as ssock:
                 cert = ssock.getpeercert()
+                result["protocol"] = ssock.version()
+                result["verified_chain_sha256"] = _verified_chain(ssock)
         result["https_supported"] = True
         result["tls_ok"] = True
         issuer_parts = cert.get("issuer", [])
@@ -30,8 +56,8 @@ def analyze_tls(domain: str) -> dict:
         subject = ", ".join("=".join(item) for part in subject_parts for item in part)
         not_before = cert.get("notBefore")
         not_after = cert.get("notAfter")
-        valid_from = datetime.strptime(not_before, "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc) if not_before else None
-        valid_to = datetime.strptime(not_after, "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc) if not_after else None
+        valid_from = _certificate_time(not_before)
+        valid_to = _certificate_time(not_after)
         days_remaining = (valid_to - datetime.now(timezone.utc)).days if valid_to else None
         result.update({
             "issuer": issuer or None,

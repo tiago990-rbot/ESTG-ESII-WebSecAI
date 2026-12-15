@@ -87,6 +87,8 @@ export const api = {
 
   getScan: (id: string | number) => request<ScanDetail>(`/api/v1/scans/${id}`),
 
+  explainScan: (id: number) => request<ScanDetail>(`/api/v1/scans/${id}/explanations`, { method: "POST" }),
+
   stats: () => request<ScanStats>("/api/v1/scans/stats/overview"),
 
   comparison: (id: string | number) => request<ScanComparison>(`/api/v1/scans/${id}/comparison`),
@@ -116,5 +118,5 @@ export async function downloadPdf(path: string, filename: string, failureMessage
 }
 
 export function downloadReport(scanId: number | string) {
-  return downloadPdf(`/api/v1/scans/${scanId}/report`, `websec-check-${scanId}.pdf`, "Não foi possível gerar o PDF");
+  return downloadPdf(`/api/v1/scans/${scanId}/report`, `websecai-analise-${scanId}.pdf`, "Não foi possível exportar o PDF.");
 }

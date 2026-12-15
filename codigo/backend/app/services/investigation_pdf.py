@@ -9,6 +9,7 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, PageBreak, CondPageBreak, Table, TableStyle, KeepTogether
 from app.services.intelligence import QUESTIONS, CONFIDENCE, JUDGEMENT, CORRELATION, ASSESSMENT, safe_source
 from app.services.investigation_pdf_visuals import TimelineVisual, ModuleVolumeVisual, RelationVisual, graph_data, balanced_pages
+from app.services.report_tls import tls_report_lines
 
 INK = colors.HexColor("#112b38")
 TEAL = colors.HexColor("#147b73")
@@ -246,6 +247,8 @@ def investigation_pdf(snapshot: dict, exported_at=None) -> bytes:
         if technical_retained:
             note("RESULTADOS TÉCNICOS CONSERVADOS: a última tentativa não terminou com sucesso. Estas medições pertencem à recolha anterior; consultar as datas e o estado do módulo antes de as interpretar.")
         add(technical.get("summary", ""))
+        for line in tls_report_lines(technical.get("details") or {}):
+            add(line)
         note("Score académico de configuração. Não é uma certificação, não mede reputação e não comprova que uma falha tenha sido explorada.")
         technical_refs = [entry["id"] for entry in entries if entry.get("category") == "technical_posture"]
         refs(technical_refs)

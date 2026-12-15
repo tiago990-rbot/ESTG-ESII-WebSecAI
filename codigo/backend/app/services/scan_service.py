@@ -1,11 +1,12 @@
 import json
-from urllib.parse import urlparse
+from pydantic import ValidationError
 from app.core.targets import parse_target, resolve_public
 from sqlalchemy.orm import Session
 
 from app.models.finding import Finding
 from app.models.scan import Scan
 from app.models.user import User
+from app.schemas.scan import ScanExplanations
 from app.services.analyzers.dns_analyzer import analyze_dns
 from app.services.analyzers.http_analyzer import analyze_http
 from app.services.analyzers.public_files_analyzer import analyze_public_files
@@ -54,11 +55,28 @@ def create_scan(db: Session, user: User, url: str) -> Scan:
     return scan
 
 
-def scan_to_detail(scan: Scan) -> dict:
+def stored_scan_details(scan: Scan) -> dict:
     try:
         details = json.loads(scan.details_json or "{}")
     except json.JSONDecodeError:
-        details = {}
+        return {}
+    return details if isinstance(details, dict) else {}
+
+
+def saved_explanations(details: dict) -> ScanExplanations | None:
+    report = details.get("ai_explanations")
+    if report is None:
+        return None
+    try:
+        return ScanExplanations.model_validate(report)
+    except ValidationError:
+        return None
+
+
+def scan_to_detail(scan: Scan) -> dict:
+    details = stored_scan_details(scan)
+    explanations = saved_explanations(details)
+    details.pop("ai_explanations", None)
     return {
         "id": scan.id,
         "url": scan.url,
@@ -70,4 +88,5 @@ def scan_to_detail(scan: Scan) -> dict:
         "details": details,
         "findings": scan.findings,
         "findings_count": len(scan.findings),
+        "ai_explanations": explanations,
     }

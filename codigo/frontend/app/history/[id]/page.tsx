@@ -20,6 +20,10 @@ export default function ScanDetailPage() {
   const [comparison, setComparison] = useState<ScanComparison | null>(null);
   const [error, setError] = useState("");
   const [showRaw, setShowRaw] = useState(false);
+  const [explaining, setExplaining] = useState(false);
+  const [explanationError, setExplanationError] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState("");
 
   useEffect(() => {
     Promise.all([api.getScan(id), api.comparison(id)])
@@ -29,6 +33,33 @@ export default function ScanDetailPage() {
       })
       .catch((err) => setError(err.message));
   }, [id]);
+
+  async function explain() {
+    if (!scan || explaining) return;
+    setExplanationError("");
+    setExplaining(true);
+    try {
+      const updated = await api.explainScan(scan.id);
+      setScan(current => current?.id === updated.id ? updated : current);
+    } catch (err) {
+      setExplanationError(err instanceof Error ? err.message : "Não foi possível gerar as explicações.");
+    } finally {
+      setExplaining(false);
+    }
+  }
+
+  async function exportPdf() {
+    if (!scan || exporting) return;
+    setExportError("");
+    setExporting(true);
+    try {
+      await downloadReport(scan.id);
+    } catch {
+      setExportError("Não foi possível descarregar o relatório. Tenta novamente.");
+    } finally {
+      setExporting(false);
+    }
+  }
 
   return (
     <AuthGuard>
@@ -42,8 +73,11 @@ export default function ScanDetailPage() {
                 <h1>{scan.domain}</h1>
                 <p className="muted">Análise criada em {formatDate(scan.created_at)}</p>
               </div>
-              <button className="btn primary" onClick={() => downloadReport(scan.id)}>Exportar PDF</button>
+              <button type="button" className="btn primary" disabled={exporting} onClick={exportPdf}>
+                {exporting ? "A preparar PDF…" : "Exportar PDF"}
+              </button>
             </div>
+            {exportError && <p className="error" role="alert">{exportError}</p>}
 
             <SectionCard>
               <ScorePanel score={scan.score} riskLevel={scan.risk_level} />
@@ -51,6 +85,27 @@ export default function ScanDetailPage() {
             </SectionCard>
 
             <AnalysisDashboard scan={scan} />
+
+            <SectionCard title="Explicações por verificação">
+              <p className="muted">A IA interpreta as medições guardadas. Considera o contexto do website antes de aplicar recomendações.</p>
+              {scan.ai_explanations ? (
+                <>
+                  <p className="muted smallNote">Gerado por {scan.ai_explanations.model} em {formatDate(scan.ai_explanations.created_at)}</p>
+                  {scan.ai_explanations.items.map(item => (
+                    <details className="wb-disclosure" key={item.check_id}>
+                      <summary>{item.label} · {item.observation}</summary>
+                      <p>{item.explanation}</p>
+                      {item.next_step && <p className="muted">{item.next_step}</p>}
+                    </details>
+                  ))}
+                </>
+              ) : (
+                <button type="button" className="btn" disabled={explaining} onClick={explain}>
+                  {explaining ? "A gerar explicações…" : "Pedir explicações à IA"}
+                </button>
+              )}
+              {explanationError && <p className="notice" role="alert">{explanationError} Os resultados e o PDF continuam disponíveis.</p>}
+            </SectionCard>
 
             {comparison && (
               <SectionCard title="Comparação com análise anterior">

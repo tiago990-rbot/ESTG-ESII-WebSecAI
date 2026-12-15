@@ -31,6 +31,20 @@ class ScanListItem(BaseModel):
     findings_count: int = 0
 
 
+class ScanExplanation(BaseModel):
+    check_id: str
+    label: str
+    observation: str
+    explanation: str
+    next_step: str
+
+
+class ScanExplanations(BaseModel):
+    model: str
+    created_at: datetime
+    items: list[ScanExplanation]
+
+
 class ScanDetail(BaseModel):
     id: int
     url: str
@@ -42,6 +56,7 @@ class ScanDetail(BaseModel):
     details: dict[str, Any]
     findings: list[FindingResponse]
     findings_count: int = 0
+    ai_explanations: ScanExplanations | None = None
 
 
 class DomainCount(BaseModel):
