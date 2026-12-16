@@ -4,17 +4,20 @@ import dynamic from "next/dynamic";
 import { FormEvent, KeyboardEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { investigations, downloadInvestigation, Investigation, Evidence, Claim, Comparison, dateLabel, statusLabel, errorMessage } from "@/lib/investigations";
-import { emptyFilters, EvidenceFilters, filterEvidence, providerNames, relationNames, relationOf } from "@/lib/evidence-view";
+import { providerNames } from "@/lib/evidence-view";
 import EvidenceCard from "./EvidenceCard";
 import EvidenceTimeline from "./EvidenceTimeline";
-import EyeMark from "./EyeMark";
-import IntelligenceBrief, { intelligenceQuestions } from "./IntelligenceBrief";
+import IntelligenceBrief from "./IntelligenceBrief";
+import DomainLabPanel from "./DomainLabPanel";
 import TlsMeasurements from "./TlsMeasurements";
 
 const EvidenceGraph = dynamic(() => import("./EvidenceGraph"), { ssr: false, loading: () => <p role="status" className="muted">A construir o mapa de proveniência…</p> });
+const sourceNames = new Set(["urlhaus", "osint", "exposure", "hibp_catalog"]);
+const severityNames: Record<string, string> = { critical: "Crítica", high: "Elevada", medium: "Moderada", low: "Baixa" };
+const severityOrder: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
 const views = [
-  ["overview", "Panorama"], ["evidence", "Evidências"], ["timeline", "Cronologia"],
-  ["map", "Mapa de relações"], ["context", "Contexto global"], ["ai", "Assistente IA"], ["sources", "Fontes"],
+  ["overview", "Prioridades"], ["evidence", "Threat Intelligence"], ["timeline", "Cronologia"],
+  ["changes", "Comparar"], ["ai", "Síntese IA"], ["sources", "Cobertura"],
 ] as const;
 type View = typeof views[number][0];
 
@@ -38,7 +41,7 @@ export default function InvestigationDetail({ id }: { id: string }) {
   const [question, setQuestion] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
   const [view, setView] = useState<View>("overview");
-  const [filters, setFilters] = useState<EvidenceFilters>(emptyFilters);
+  const [archiveOpen, setArchiveOpen] = useState(false);
   const [pendingEvidence, setPendingEvidence] = useState("");
 
   useEffect(() => {
@@ -64,21 +67,30 @@ export default function InvestigationDetail({ id }: { id: string }) {
   useEffect(() => {
     if (!data?.id || !window.location.hash.startsWith("#evidence-")) return;
     const entryId = window.location.hash.slice("#evidence-".length);
-    setView(data.evidence.find((entry) => entry.id === entryId)?.category === "kev_general" ? "context" : "evidence"); setFilters(emptyFilters); setPendingEvidence(entryId);
+    const isThreat = data.threat_evidence_ids?.includes(entryId);
+    setView(isThreat ? "evidence" : "sources");
+    setArchiveOpen(!isThreat);
+    setPendingEvidence(entryId);
   }, [data?.id]);
 
   useEffect(() => {
-    if (!pendingEvidence || !["evidence", "context"].includes(view)) return;
+    if (!pendingEvidence || (view !== "evidence" && view !== "sources")) return;
     const frame = requestAnimationFrame(() => {
       const element = document.getElementById("evidence-" + pendingEvidence);
-      if (element) { element.scrollIntoView({ behavior: "auto", block: "center" }); element.focus({ preventScroll: true }); }
+      if (element) {
+        element.scrollIntoView({ block: "center" });
+        element.focus({ preventScroll: true });
+      }
       setPendingEvidence("");
     });
     return () => cancelAnimationFrame(frame);
-  }, [pendingEvidence, view, data]);
+  }, [pendingEvidence, view]);
 
   function revealEvidence(entryId: string) {
-    setFilters(emptyFilters); setView(data?.evidence.find((entry) => entry.id === entryId)?.category === "kev_general" ? "context" : "evidence"); setPendingEvidence(entryId);
+    const isThreat = data?.threat_evidence_ids?.includes(entryId);
+    setView(isThreat ? "evidence" : "sources");
+    setArchiveOpen(!isThreat);
+    setPendingEvidence(entryId);
     window.history.replaceState(null, "", "#evidence-" + encodeURIComponent(entryId));
   }
   function changeView(next: View) {
@@ -120,75 +132,207 @@ export default function InvestigationDetail({ id }: { id: string }) {
     try { await investigations.remove(id); router.push("/investigations"); }
     catch (e) { setError(errorMessage(e)); setBusy(false); }
   }
-  if (!data) return <main className="container"><div className="wb-loading"><EyeMark /><p role="status">{error || "A abrir o dossiê…"}</p><Link className="sourceLink" href="/investigations">Voltar às investigações</Link></div></main>;
+  if (!data) return <main className="container"><p role="status">{error || "A carregar análise…"}</p><Link href="/investigations">Voltar às análises</Link></main>;
 
   const running = ["queued", "running"].includes(data.status);
   const latest = data.reports.at(-1);
-  const sourceRuns = data.runs.filter((run) => ["urlhaus", "phishtank", "osint", "exposure", "hibp_catalog", "urlscan"].includes(run.provider) && run.status !== "not_requested");
-  const consulted = sourceRuns.filter((run) => ["success", "no_results", "demo"].includes(run.status)).length;
-  const caseEvidence = data.evidence.filter((entry) => entry.category !== "kev_general");
-  const globalCount = data.evidence.length - caseEvidence.length;
   const allEvidence = [...data.evidence, ...data.previous_evidence];
-  const numberOf = (entryId: string) => allEvidence.findIndex((entry) => entry.id === entryId) + 1;
-  const filtered = filterEvidence(data.evidence.filter((entry) => entry.category !== "kev_general"), filters);
-  const allRuns = [...data.runs, ...data.retryable_providers.filter((name) => !data.runs.some((run) => run.provider === name)).map((name) => ({ provider: name, status: "not_started", message: "A investigação terminou antes de executar este módulo.", results_count: 0, observed_at: "" }))];
+  const threatIds = new Set(data.threat_evidence_ids ?? []);
+  const signals = data.evidence.filter(entry => threatIds.has(entry.id));
+  const otherEvidence = allEvidence.filter(entry => !threatIds.has(entry.id));
+  const numberOf = (entryId: string) => allEvidence.findIndex(entry => entry.id === entryId) + 1;
+  const sourceRuns = data.runs.filter(run => sourceNames.has(run.provider) && run.status !== "not_requested");
+  const consulted = sourceRuns.filter(run => ["success", "no_results", "demo"].includes(run.status)).length;
+  const partialSources = sourceRuns.filter(run => run.status === "partial").length;
   const aiAvailability = data.provider_availability?.ai;
-  const canAsk = aiAvailability?.ready !== false && !running && !data.is_demo && latest?.is_current && data.runs.some((run) => run.provider === "ai" && run.status === "success");
-  const exploring = ["evidence", "timeline", "map"].includes(view);
-  const relationCounts = Object.entries(relationNames).map(([key, label]) => ({ key, label, count: data.evidence.filter((entry) => entry.category !== "kev_general" && relationOf(entry) === key).length })).filter((group) => group.count > 0);
+  const aiRun = data.runs.find(run => run.provider === "ai");
+  const canRetryAi = !running && !data.is_demo && data.retryable_providers.includes("ai");
+  const canAsk = aiAvailability?.ready !== false && !running && !data.is_demo && latest?.is_current && aiRun?.status === "success";
+  const findings = [...(data.technical?.findings ?? [])].sort((a, b) => (severityOrder[a.severity] ?? 9) - (severityOrder[b.severity] ?? 9));
+  const technicalRun = data.runs.find(run => run.provider === "technical");
+  const activeAlerts = findings.filter(finding => finding.severity !== "info");
+  const changes = comparison?.changes ?? [];
+  function reviewed(updated: Investigation) {
+    setData(current => ({ ...updated, provider_availability: current?.provider_availability, domain_history: current?.domain_history }));
+  }
 
-  return <main className="container investigationDetail wb-dossier">
-    <div className="wb-breadcrumb"><Link className="backLink muted" href="/investigations">← Investigações</Link><span className="wb-caseId">Dossiê / {data.id.slice(0, 8)}</span></div>
-    {data.is_demo ? <div className="demoBanner" role="note"><strong>Demonstração · ambiente fictício</strong> Sem consultas a fontes ou modelos de IA. Os resultados não representam incidentes reais.</div> : null}
-    <header className="workspaceHeading wb-dossierHeader"><div><span className="eyebrow"><span className="wb-liveDot" /> {data.kind === "message" ? "Análise de mensagem" : "Dossiê de domínio"}</span><h1>{data.kind === "message" ? "Mensagem suspeita" : data.domain}</h1><p className="muted">{data.organization ? data.organization + " · " : ""}{dateLabel(data.created_at)} <span className={"status neutral state-" + data.status} role="status">{statusLabel(data.status)}</span></p></div><div className="actions"><button type="button" className="btn" disabled={downloading} onClick={() => void download()}>{downloading ? "A exportar…" : "↓ PDF completo"}</button>{!running ? <button type="button" className="linkButton" disabled={busy} onClick={() => void remove()}>Remover</button> : null}</div></header>
-    {error ? <p role="alert" className="error">{error}</p> : null}
-    <div className="wb-flow" aria-label="Percurso da investigação"><button type="button" onClick={() => changeView("sources")}><span className={running ? "wb-stepNumber is-running" : "wb-stepNumber"}>01</span><span><strong>Recolha</strong><small>{running ? "Em curso" : consulted + (consulted === 1 ? " fonte com resultado" : " fontes com resultado")}</small></span><span aria-hidden="true">→</span></button><button type="button" onClick={() => changeView("evidence")}><span className="wb-stepNumber">02</span><span><strong>Evidências</strong><small>{caseEvidence.length} {caseEvidence.length === 1 ? "referência atual" : "referências atuais"} + {globalCount} {globalCount === 1 ? "alerta geral" : "alertas gerais"}</small></span><span aria-hidden="true">→</span></button><button type="button" onClick={() => changeView("ai")}><span className="wb-stepNumber">03</span><span><strong>Interpretação</strong><small>{latest ? latest.is_current ? "Síntese disponível" : "Síntese por atualizar" : "Consultar cobertura"}</small></span><span aria-hidden="true">↗</span></button></div>
-    <p className="muted smallNote">Referências por dimensão: {caseEvidence.filter((entry) => entry.provider === "technical").length} técnicas · {caseEvidence.filter((entry) => ["osint", "hibp_catalog"].includes(entry.provider)).length} públicas · {caseEvidence.filter((entry) => !["technical", "osint", "hibp_catalog"].includes(entry.provider)).length} de indicadores/sinais · {globalCount} de contexto global. Não são contagens de incidentes.</p>
-    <div className="wb-tabbar" role="tablist" aria-label="Vistas do dossiê">{views.map(([key, label], index) => <button type="button" role="tab" id={"tab-" + key} key={key} aria-controls={"panel-" + key} aria-selected={view === key} tabIndex={view === key ? 0 : -1} onClick={() => changeView(key)} onKeyDown={(event) => tabKey(event, index)}>{label}{key === "evidence" ? <span>{caseEvidence.length}</span> : null}</button>)}</div>
-
-    {exploring ? <section className="wb-filterbar" aria-label="Filtros das vistas de evidências"><div className="wb-filters"><label>Pesquisar nas evidências<input className="input" type="search" value={filters.query} placeholder="Título, descrição ou origem…" onChange={(event) => setFilters({ ...filters, query: event.target.value })} /></label><label>Módulo<select aria-label="Módulo" className="input" value={filters.provider} onChange={(event) => setFilters({ ...filters, provider: event.target.value })}><option value="all">Todos os módulos</option>{Array.from(new Set(caseEvidence.map((entry) => entry.provider))).sort().map((provider) => <option key={provider} value={provider}>{providerNames[provider] || provider}</option>)}</select></label><label>Contexto<select aria-label="Contexto" className="input" value={filters.relation} onChange={(event) => setFilters({ ...filters, relation: event.target.value })}><option value="all">Todos os contextos</option>{Object.entries(relationNames).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label></div><div className="wb-filterMeta"><span className="muted" role="status">{filtered.length} de {caseEvidence.length} evidências atuais · filtros partilhados entre as três vistas</span><button type="button" className="linkButton" onClick={() => setFilters(emptyFilters)}>Limpar filtros</button></div></section> : null}
-
-    <section className="wb-view" role="tabpanel" id={"panel-" + view} aria-labelledby={"tab-" + view} tabIndex={0}>
-      {view === "overview" ? <div className="wb-stack">
-        <div className="wb-overviewGrid"><section className="card wb-brief"><span className="eyebrow">Leitura inicial · regras locais</span><h2>O que encontramos<br /><span className="wb-softText">e o que falta verificar.</span></h2><p className="muted">{data.evidence.length ? "Há referências para explorar. A presença num dossiê, por si só, não confirma uma intrusão." : "Ainda não há evidências nesta recolha. Consulta o estado das fontes antes de interpretar a ausência de resultados."}</p><div className="wb-relationBar" aria-hidden="true">{relationCounts.map((group) => <span key={group.key} className={"relation-" + group.key} style={{ flex: group.count }} />)}</div><div className="wb-contextCounts">{relationCounts.map((group) => <button type="button" key={group.key} onClick={() => { setFilters({ ...emptyFilters, relation: group.key }); changeView("evidence"); }}><span className={"wb-legendDot " + (group.key === "general" ? "general" : ["product", "review"].includes(group.key) ? "review" : "")} /><span>{group.label}</span><strong>{group.count}</strong><span aria-hidden="true">↗</span></button>)}</div></section>
-        <section className="card wb-coverageCard"><span className="eyebrow">Cobertura desta recolha</span><div className="wb-bigMetric">{sourceRuns.length ? <>{consulted}<span>/{sourceRuns.length}</span></> : "—"}</div><p>Fontes com resultado{data.is_demo ? " demonstrativo" : " de consulta"}</p><div className="wb-coverageSegments" aria-label="Estado das fontes">{sourceRuns.map((run) => <button key={run.provider} type="button" className={"state-" + run.status} aria-label={(providerNames[run.provider] || run.provider) + ": " + statusLabel(run.status)} title={(providerNames[run.provider] || run.provider) + ": " + statusLabel(run.status)} onClick={() => changeView("sources")} />)}</div><p className="muted smallNote">Uma fonte sem correspondências conta como consultada. O valor mede cobertura, não segurança.</p><button type="button" className="btn" onClick={() => changeView("sources")}>Examinar fontes →</button></section></div>
-        <div className="wb-twoColumns"><section className="card"><span className="eyebrow">Limites da pesquisa</span><h2>Antes de tirar conclusões</h2>{data.coverage_summary ? <ul className="wb-readableList">{data.coverage_summary.notes.map((note, index) => <li key={index}>{note}</li>)}</ul> : <p className="muted">Consulta os módulos executados para avaliar a cobertura.</p>}<p className="muted smallNote">Explicação por regras locais. Não é uma análise produzida por IA.</p>{data.status === "partial" ? <button type="button" className="sourceLink wb-textButton" onClick={() => changeView("sources")}>Ver cobertura incompleta e acessos →</button> : null}</section><section className="card aiSection"><EyeMark className="wb-miniEye" /><span className="eyebrow">Interpretação com referências</span><h2>{data.is_demo ? "Exemplo de síntese" : "Assistente IA"}</h2><p className="wb-summaryPreview">{latest?.report.summary || "A síntese ficará aqui quando o respetivo módulo produzir um resultado. As evidências continuam acessíveis sem IA."}</p>{latest && !latest.is_current ? <p className="notice">A síntese está desatualizada em relação à recolha atual.</p> : null}<button className="btn" type="button" onClick={() => changeView("ai")}>Abrir análise e referências →</button></section></div>
-        {data.message_analysis ? <section className="card"><span className="eyebrow">Regras locais · mensagem</span><h2>Sinais a rever</h2><p className="muted">{data.message_analysis.limitation}</p>{data.message_analysis.signals.length ? <ul className="wb-readableList">{data.message_analysis.signals.map((signal) => <li key={signal.code}>{signal.description}</li>)}</ul> : <p>Sem sinais nas regras implementadas. O resultado é inconclusivo.</p>}<p>{data.message_analysis.links.length} URL(s) normalizado(s). Os links não foram visitados.</p></section> : null}
-        {data.incident_grouping ? <section className="card"><div className="sectionHeading"><div><span className="eyebrow">Associações candidatas</span><h2>Referências que merecem ser cruzadas</h2></div><span className="wb-tag">{data.incident_grouping.groups.length} grupos</span></div><p className="muted">{data.incident_grouping.limitation}</p>{data.incident_grouping.groups.length ? data.incident_grouping.groups.map((group) => <details className="wb-disclosure" key={group.id}><summary>{group.evidence_ids.length} referências candidatas · {group.event_at ? dateLabel(group.event_at) : "Mesma ligação de origem"}</summary><p>{group.note}</p><Citations ids={group.evidence_ids} evidence={allEvidence} onEvidence={revealEvidence} /></details>) : <p>As referências mantêm-se separadas: não existem critérios suficientes para as agrupar.</p>}<p className="muted smallNote">{data.incident_grouping.ungrouped_evidence_ids.length} referência(s) sem agrupamento. Estes grupos não confirmam um incidente nem a sua relação com o alvo.</p></section> : null}
-        {data.technical ? (
-          <section className="card">
-            <div className="sectionHeading">
-              <div><span className="eyebrow">Dimensão técnica</span><h2>Postura de configuração</h2></div>
-              <strong className="wb-score">{data.technical.score}<span>/100</span></strong>
-            </div>
-            <p>{data.technical.summary}</p>
-            <p className="notice">Score académico de configuração, separado da reputação e das referências a incidentes.</p>
-            <TlsMeasurements value={data.technical.details?.tls} />
-            <details className="wb-disclosure">
-              <summary>Examinar {data.technical.findings.length} verificações técnicas</summary>
-              {data.technical.findings.map((finding, index) => (
+  return (
+    <main className="container investigationDetail wb-dossier">
+      <Link className="backLink muted" href="/investigations">← Análises de aplicações</Link>
+      {data.is_demo && <p className="notice" role="note">Registo de demonstração com dados fictícios.</p>}
+      <header className="workspaceHeading wb-dossierHeader">
+        <div>
+          <h1>{data.domain || "Investigação arquivada"}</h1>
+          <p className="muted">{dateLabel(data.created_at)} · {statusLabel(data.status)}</p>
+        </div>
+        <div className="actions">
+          <button type="button" className="btn" disabled={downloading} onClick={() => void download()}>{downloading ? "A exportar…" : "Exportar PDF"}</button>
+          {!running && <button type="button" className="linkButton" disabled={busy} onClick={() => void remove()}>Remover</button>}
+        </div>
+      </header>
+      {error && <p role="alert" className="error">{error}</p>}
+      <div className="wb-tabbar" role="tablist" aria-label="Vistas do dossiê">
+        {views.map(([key, label], index) => (
+          <button type="button" role="tab" id={"tab-" + key} key={key} aria-controls={"panel-" + key} aria-selected={view === key} tabIndex={view === key ? 0 : -1} onClick={() => changeView(key)} onKeyDown={event => tabKey(event, index)}>{label}</button>
+        ))}
+      </div>
+      <section className="wb-view" role="tabpanel" id={"panel-" + view} aria-labelledby={"tab-" + view} tabIndex={0}>
+        {view === "overview" && (
+          <div className="wb-stack">
+            <section className="card">
+              <h2>O que merece atenção</h2>
+              {running && <p role="status">A recolher resultados. O dossiê atualiza à medida que chegam.</p>}
+              {technicalRun && !["success", "demo", "not_requested"].includes(technicalRun.status) && <p className="notice">{technicalRun.message}</p>}
+              {!running && data.retryable_providers.includes("technical") && <button className="btn" type="button" disabled={busy} onClick={() => void retry("technical")}>Repetir análise técnica</button>}
+              {activeAlerts.slice(0, 3).map((finding, index) => (
                 <div className="technicalFinding" key={index}>
+                  <span className={"badge " + finding.severity}>{severityNames[finding.severity] || finding.severity}</span>
                   <h3>{finding.title}</h3>
-                  <p>{finding.description}</p>
-                  <p className="muted">{finding.recommendation}</p>
+                  <p>{finding.recommendation}</p>
                 </div>
               ))}
-            </details>
+              {activeAlerts.length === 0 && !running && <p className="muted">{data.technical ? "As verificações técnicas guardadas não incluem alertas." : "O dossiê ainda não tem verificações técnicas disponíveis."}</p>}
+              <p>{signals.length ? `${signals.length} sinal(is) de exposição ou abuso a verificar nas fontes.` : "Sem sinais relevantes nas fontes consultadas."}</p>
+              <button type="button" className="btn" onClick={() => changeView("evidence")}>Ver Threat Intelligence</button>
+            </section>
+            {data.technical && (
+              <section className="card">
+                <div className="sectionHeading"><h2>Análise técnica</h2><strong className="wb-score">{data.technical.score}<span>/100</span></strong></div>
+                <p>{data.technical.summary}</p>
+                <TlsMeasurements value={data.technical.details?.tls} />
+                <details className="wb-disclosure">
+                  <summary>Ver resultados técnicos</summary>
+                  {findings.map((finding, index) => <div className="technicalFinding" key={index}><h3>{finding.title}</h3><p>{finding.description}</p><p className="muted">{finding.recommendation}</p></div>)}
+                </details>
+              </section>
+            )}
+            {data.kind === "domain" && !data.is_demo && <DomainLabPanel key={id} id={id} onEvidence={revealEvidence} />}
+          </div>
+        )}
+
+        {view === "evidence" && (
+          <div className="wb-stack">
+            <section className="card">
+              <h2>Threat Intelligence do domínio</h2>
+              <p className="muted">{consulted} de {sourceRuns.length} fontes de ameaça consultadas{partialSources ? ` · ${partialSources} parcial(is)` : ""}.</p>
+              {!signals.length && <p>{running ? "A procurar sinais ligados ao domínio…" : "As fontes consultadas não devolveram sinais relevantes para mostrar. Consulta a cobertura para saber o que foi verificado."}</p>}
+              <button className="linkButton" type="button" onClick={() => changeView("sources")}>Ver consultas e cobertura</button>
+            </section>
+            <div className="wb-evidenceList">
+              {signals.map(entry => <EvidenceCard key={entry.id} entry={entry} number={numberOf(entry.id)} investigationId={!running ? id : undefined} onReviewed={reviewed} />)}
+            </div>
+          </div>
+        )}
+
+        {view === "timeline" && (
+          <div className="wb-stack">
+            <section className="card">
+              <h2>Recolhas deste domínio</h2>
+              <ol className="wb-readableList">
+                {(data.domain_history ?? [{ id, created_at: data.created_at, status: data.status }]).map(row => (
+                  <li key={row.id}>{row.id === id ? <strong>{dateLabel(row.created_at)} · atual</strong> : <Link href={"/investigations/" + row.id}>{dateLabel(row.created_at)}</Link>} · {statusLabel(row.status)}</li>
+                ))}
+              </ol>
+            </section>
+            <EvidenceTimeline entries={signals} numberOf={numberOf} onEvidence={revealEvidence} />
+            {signals.length > 0 && <details className="wb-disclosure"><summary>Mapa de proveniência dos sinais</summary><EvidenceGraph target={data.domain} entries={signals} numberOf={numberOf} onEvidence={revealEvidence} /></details>}
+          </div>
+        )}
+
+        {view === "changes" && (
+          <section className="card">
+            <h2>O que mudou desde a última análise?</h2>
+            <p className="muted">{comparison?.message || (running ? "A comparação estará disponível após a recolha." : "A carregar comparação…")}</p>
+            {comparison?.previous_id && (
+              <>
+                <p><Link className="sourceLink" href={"/investigations/" + comparison.previous_id}>Abrir análise anterior →</Link></p>
+                {changes.length ? (
+                  <table className="posture-diff">
+                    <thead><tr><th scope="col">Verificação</th><th scope="col">Antes<small>{dateLabel(comparison.previous_at || null)}</small></th><th scope="col">Agora<small>{dateLabel(comparison.current_at || null)}</small></th></tr></thead>
+                    <tbody>{changes.map(change => (
+                      <tr key={change.group + change.id}>
+                        <th scope="row"><small>{change.group}</small>{providerNames[change.label] || change.label}</th>
+                        <td>{change.before ? statusLabel(change.before) : "Sem dados comparáveis"}</td>
+                        <td>{change.after ? statusLabel(change.after) : "Sem dados comparáveis"}</td>
+                      </tr>
+                    ))}</tbody>
+                  </table>
+                ) : <p className="muted">Sem diferenças nas verificações e fontes comparadas.</p>}
+              </>
+            )}
           </section>
-        ) : null}
-        {comparison ? <section className="card"><span className="eyebrow">Continuidade</span><h2>O que mudou desde a última recolha?</h2><p className="muted">{comparison.message}</p>{comparison.previous_id ? <><Link className="sourceLink" href={"/investigations/" + comparison.previous_id}>Consultar investigação anterior ↗</Link><p>{comparison.added.length} evidência(s) nova(s) · {comparison.removed.length} deixou/deixaram de constar da recolha.</p></> : null}</section> : null}
-      </div> : null}
+        )}
 
-      {view === "evidence" ? <div className="wb-stack"><div className="sectionHeading"><div><span className="eyebrow">Biblioteca de evidências</span><h2>Abre, cruza, verifica.</h2></div><span className="muted smallNote">As referências E# mantêm a numeração entre vistas.</span></div>{filtered.length ? <div className="wb-evidenceList">{filtered.map((entry) => <EvidenceCard key={entry.id} entry={entry} number={numberOf(entry.id)} investigationId={!running ? id : undefined} onReviewed={setData} />)}</div> : <div className="emptyState"><h3>{data.evidence.length ? "Nenhuma evidência corresponde aos filtros." : "Sem evidências atuais."}</h3><p className="muted">{data.evidence.length ? "Altera a pesquisa, o módulo ou o contexto para continuar." : "Verifica a cobertura das fontes. Ausência de resultados não comprova segurança."}</p><button className="btn" type="button" onClick={() => data.evidence.length ? setFilters(emptyFilters) : changeView("sources")}>{data.evidence.length ? "Mostrar todas" : "Ver fontes"}</button></div>}{data.previous_evidence.length ? <details className="wb-disclosure" open><summary>Arquivo · {data.previous_evidence.length} evidências de recolhas anteriores</summary><p className="muted">Conservadas para contexto; fora dos filtros, da contagem atual, do mapa, da comparação e da nova síntese IA.</p>{data.previous_evidence.map((entry) => <EvidenceCard key={entry.id} entry={entry} number={numberOf(entry.id)} investigationId={!running ? id : undefined} onReviewed={setData} />)}</details> : null}</div> : null}
-      {view === "timeline" ? <EvidenceTimeline entries={filtered} numberOf={numberOf} onEvidence={revealEvidence} /> : null}
-      {view === "map" ? <EvidenceGraph target={data.kind === "message" ? "Mensagem" : data.domain} entries={filtered} numberOf={numberOf} onEvidence={revealEvidence} /> : null}
+        {view === "ai" && (
+          <section className="card aiSection">
+            <h2>Síntese com IA</h2>
+            <p className="muted">A IA interpreta as medições e os sinais guardados nesta recolha.</p>
+            {aiAvailability?.ready === false && (
+              <div className="notice">
+                <strong>Pedidos de IA bloqueados</strong>
+                <ul className="wb-readableList">{aiAvailability.blocks.map(block => <li key={block.code + block.message}>{block.message}{block.reset_at && ` Renovação prevista em ${dateLabel(block.reset_at)}.`}</li>)}</ul>
+                <Link className="sourceLink" href="/usage">Ver limites da instalação</Link>
+              </div>
+            )}
+            {aiRun && <p className="muted">{aiRun.message}</p>}
+            {canRetryAi && <button className="btn primary" type="button" disabled={busy || aiAvailability?.ready === false} onClick={() => void retry("ai")}>Gerar síntese</button>}
+            {!latest && !running && !data.retryable_providers.includes("ai") && <p className="muted">A síntese precisa de medições ou sinais ligados ao domínio.</p>}
+            {latest && (
+              <details className="wb-disclosure" open={latest.is_current && !!data.posture_focused}>
+                <summary>{latest.is_current ? "Síntese guardada" : "Síntese anterior à recolha atual"}</summary>
+                <p className="summaryText">{latest.report.summary}</p>
+                {latest.report.intelligence ? <IntelligenceBrief analysis={latest.report.intelligence} evidence={allEvidence} onEvidence={revealEvidence} /> : <>
+                  <h3>Observações</h3><Claims claims={latest.report.observations} evidence={allEvidence} onEvidence={revealEvidence} />
+                  <h3>Ações sugeridas</h3><Claims claims={latest.report.recommendations} evidence={allEvidence} onEvidence={revealEvidence} />
+                </>}
+                <h3>Limitações</h3>
+                <ul className="muted wb-readableList">{latest.report.limitations.map((limit, index) => <li key={index}>{limit}</li>)}</ul>
+              </details>
+            )}
+            {canAsk && (
+              <form className="form questionForm" onSubmit={ask}>
+                <label htmlFor="question">Pergunta sobre estas evidências</label>
+                <input id="question" className="input" value={question} onChange={event => setQuestion(event.target.value)} minLength={5} maxLength={500} required placeholder="O que devo verificar primeiro?" />
+                <button className="btn" disabled={busy} type="submit">Perguntar à IA</button>
+              </form>
+            )}
+          </section>
+        )}
 
-      {view === "ai" ? <section className="card aiSection"><span className="eyebrow">Interpretação com referências</span><h2>{data.is_demo ? "Exemplo de síntese · regras demonstrativas" : "Assistente IA"}</h2>{latest && !latest.is_current ? <p className="notice" role="note">Síntese anterior desatualizada: as evidências ou a cobertura mudaram. Atualiza a síntese antes de fazer novas perguntas. O texto fica conservado para consulta.</p> : null}{latest ? <><p className="summaryText">{latest.report.summary}</p>{latest.report.intelligence ? <IntelligenceBrief analysis={latest.report.intelligence} evidence={allEvidence} onEvidence={revealEvidence} /> : <><p className="notice">Síntese em formato anterior. Atualiza o módulo IA para obter conclusões, correlações, prioridades e respostas estruturadas.</p><h3>Observações</h3><Claims claims={latest.report.observations} evidence={allEvidence} onEvidence={revealEvidence} /><h3>Ações sugeridas</h3><Claims claims={latest.report.recommendations} evidence={allEvidence} onEvidence={revealEvidence} /></>}<h3>Limitações</h3><ul className="muted wb-readableList">{latest.report.limitations.map((limit, index) => <li key={index}>{limit}</li>)}</ul><p className="muted smallNote">Modelo: {latest.model} · {latest.prompt_version} · {dateLabel(latest.created_at)}. O sistema valida os identificadores das referências; a interpretação do seu conteúdo exige revisão.</p></> : <p className="muted">{running ? "A síntese será pedida após a recolha das evidências." : "Sem síntese disponível. Consulta o estado da integração; os resultados recolhidos continuam acessíveis."}</p>}{aiAvailability?.ready === false ? <p className="notice">Novas chamadas IA bloqueadas: {aiAvailability.blocked_reasons.join(" ")} <Link className="sourceLink" href="/usage">Consultar limites</Link></p> : null}{canAsk ? <form className="form questionForm" onSubmit={ask}><label htmlFor="question">Pergunta sobre estas evidências</label><div className="wb-questionPrompts" aria-label="Sugestões de perguntas">{Object.values(intelligenceQuestions).map((prompt) => <button className="quickTarget" key={prompt} type="button" disabled={busy} onClick={() => setQuestion(prompt)}>{prompt}</button>)}</div><input id="question" className="input" value={question} onChange={(event) => setQuestion(event.target.value)} minLength={5} maxLength={500} required placeholder="O que merece ser investigado primeiro?" /><button className="btn primary" disabled={busy} type="submit">{busy ? "A consultar…" : "Perguntar ao assistente"}</button></form> : null}<button className="sourceLink wb-textButton" type="button" onClick={() => changeView("sources")}>Ver estado ou atualizar o módulo IA →</button></section> : null}
-
-      {view === "context" ? <section className="card"><h2>Contexto global sem associação demonstrada ao alvo</h2><p>Os alertas KEV gerais não provam que o alvo use estes produtos, tenha versões afetadas ou tenha sofrido ataques. Ficam fora do mapa e da cronologia do alvo.</p>{data.evidence.filter((entry) => entry.category === "kev_general").map((entry) => <EvidenceCard key={entry.id} entry={entry} number={numberOf(entry.id)} investigationId={!running ? id : undefined} onReviewed={setData} />)}</section> : null}
-      {view === "sources" ? <section className="card"><span className="eyebrow">Transparência da recolha</span><h2>Cada módulo, o seu resultado.</h2><button type="button" className="btn" disabled={busy || running} onClick={() => setRefreshKey((key) => key + 1)}>Atualizar disponibilidade</button><p className="muted smallNote">Consulta apenas os estados guardados e os limites do WebSecAI, sem repetir fontes.</p><p className="muted">{running ? "A recolher resultados. Cada módulo aparece à medida que termina." : "Podes repetir um módulo disponível depois de confirmar o acesso. Os restantes resultados são mantidos e as quotas continuam a aplicar-se."}</p>{data.status === "partial" ? <p className="notice">Cobertura incompleta. Uma ou mais fontes solicitadas ficaram incompletas. Opcionais não selecionadas não originam Parcial. <Link className="sourceLink" href="/investigations#sources-heading">Requisitos dos acessos ↗</Link></p> : null}<div className="runList">{allRuns.map((run) => <div className="runItem" key={run.provider}><div><strong>{providerNames[run.provider] || run.provider}</strong><p>{run.message}</p>{data.provider_availability?.[run.provider]?.ready === false ? <p id={"blocked-" + run.provider} className="notice smallNote">Agora: {data.provider_availability[run.provider].blocked_reasons.join(" ")} <Link className="sourceLink" href="/usage">Consultar limites</Link></p> : null}<span className="muted smallNote">{run.results_count} resultado(s){run.observed_at ? " · " + dateLabel(run.observed_at) : ""}</span></div><div className="runActions"><span className={"status neutral state-" + run.status}>{statusLabel(run.status)}</span>{!running && data.retryable_providers.includes(run.provider) ? <button type="button" className="btn" disabled={busy || data.provider_availability?.[run.provider]?.ready === false} aria-describedby={data.provider_availability?.[run.provider]?.ready === false ? "blocked-" + run.provider : undefined} onClick={() => void retry(run.provider)} aria-label={run.provider === "ai" ? "Atualizar síntese IA" : "Repetir " + (providerNames[run.provider] || run.provider)}>{run.provider === "ai" ? "Atualizar síntese" : "Repetir fonte"}</button> : null}</div></div>)}</div></section> : null}
-    </section>
-    {views.filter(([key]) => key !== view).map(([key]) => <section hidden key={key} role="tabpanel" id={"panel-" + key} aria-labelledby={"tab-" + key} />)}
-    <footer className="wb-dossierFooter"><EyeMark /><p>Configuração, reputação e incidentes reportados são dimensões distintas.<br /><span className="muted">Ausência de correspondências não comprova segurança. O PDF exporta o dossiê completo, independentemente dos filtros.</span></p></footer>
-  </main>;
+        {view === "sources" && (
+          <section className="card">
+            <h2>Cobertura das fontes de ameaça</h2>
+            <p>{consulted} de {sourceRuns.length} consultas completas{partialSources ? ` · ${partialSources} parcial(is)` : ""}. Uma consulta sem correspondências também pode estar completa.</p>
+            {sourceRuns.length === 0 && <p className="muted">Ainda não há consultas registadas para este domínio.</p>}
+            <div className="runList">
+              {sourceRuns.map(run => (
+                <div className="runItem" key={run.provider}>
+                  <div>
+                    <strong>{providerNames[run.provider] || run.provider}</strong>
+                    <p>{run.message}</p>
+                    {data.provider_availability?.[run.provider]?.ready === false &&
+                      data.provider_availability[run.provider].blocked_reasons.join(" ") !== run.message &&
+                      <p className="muted smallNote">{data.provider_availability[run.provider].blocked_reasons.join(" ")}</p>}
+                  </div>
+                  <div className="runActions">
+                    <span className="status neutral">{statusLabel(run.status)}</span>
+                    {!running && data.retryable_providers.includes(run.provider) && <button type="button" className="btn" disabled={busy || data.provider_availability?.[run.provider]?.ready === false} onClick={() => void retry(run.provider)}>Repetir consulta</button>}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <details className="wb-disclosure"><summary>Para que serve o contexto global?</summary><p>O catálogo CISA KEV lista vulnerabilidades com exploração conhecida. Serve para priorizar correções quando há correspondência com uma dependência ou versão da aplicação. Essa correspondência exige evidência da versão afetada.</p></details>
+            {otherEvidence.length > 0 && (
+              <details className="wb-disclosure" open={archiveOpen} onToggle={event => setArchiveOpen(event.currentTarget.open)}>
+                <summary>Registos técnicos e arquivo</summary>
+                <p className="muted">Medições técnicas e referências guardadas para consulta de citações e análises anteriores.</p>
+                {otherEvidence.map(entry => <EvidenceCard key={entry.id} entry={entry} number={numberOf(entry.id)} investigationId={!running ? id : undefined} onReviewed={reviewed} />)}
+              </details>
+            )}
+            <Link className="sourceLink" href="/usage">Consultar configuração e limites →</Link>
+          </section>
+        )}
+      </section>
+    </main>
+  );
 }

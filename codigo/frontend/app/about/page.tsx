@@ -8,8 +8,8 @@ export default function AboutPage() {
       <div className="grid two">
         <SectionCard title="Objetivo">
           <p>
-            O WebSecAI reúne Threat Intelligence, notícias e referências públicas a incidentes, verificações técnicas autorizadas e uma síntese IA com ligações às evidências.
-            Cada fonte mostra a sua cobertura e disponibilidade. Uma alegação num fórum exige confirmação e um alerta geral de exploração não comprova um ataque ao website.
+            O WebSecAI reúne verificações técnicas, sinais de exposição ligados a um domínio e revisões de código autorizadas.
+            Podes comparar recolhas, consultar a cobertura das fontes e pedir uma síntese das evidências quando a IA está disponível.
           </p>
         </SectionCard>
         <SectionCard title="Funcionalidades">
@@ -20,9 +20,8 @@ export default function AboutPage() {
             <li>Score e findings com recomendações</li>
             <li>Comparação com análise anterior</li>
             <li>Relatório PDF</li>
-            <li>Reputação de URLs e pesquisa pública de incidentes</li>
-            <li>Alertas de exploração conhecida do catálogo CISA KEV</li>
-            <li>Análise de sinais em mensagens suspeitas</li>
+            <li>Pesquisa de divulgações de segurança e indicadores associados ao domínio</li>
+            <li>Security Lab para revisão estática de código e dependências</li>
             <li>Síntese e perguntas por IA, quando o acesso estiver configurado</li>
           </ul>
         </SectionCard>
@@ -53,7 +52,7 @@ export default function AboutPage() {
 
       <SectionCard title="Limitações assumidas">
         <p>
-          Esta ferramenta académica reúne observações e referências com cobertura limitada. A demonstração usa dados fictícios identificados; as integrações reais dependem do acesso às fontes. Os resultados técnicos dependem da resposta recebida no momento da análise,
+          Esta ferramenta académica reúne observações com a cobertura das fontes disponíveis. Os resultados técnicos dependem da resposta recebida no momento da análise,
           do domínio escolhido, de redirecionamentos, bloqueios, localização, CDN e políticas específicas do servidor. Por isso, os resultados
           devem ser explicados como indicadores de postura de segurança e não como uma certificação completa de segurança.
         </p>

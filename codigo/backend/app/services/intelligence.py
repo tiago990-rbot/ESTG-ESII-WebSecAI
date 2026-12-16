@@ -74,9 +74,11 @@ def select_evidence(evidence, limit=24):
                 chosen.append(buckets[name].pop(0))
     return chosen
 
-def technical_records(technical, item):
+def technical_records(technical, item, *, include_summary=True):
     """Only safe structured measurements/findings, never response headers or cookies."""
-    entries = [item("technical_posture", "Resumo da postura técnica", "Score académico: " + str(technical.get("score", "?")) + "/100. " + technical.get("summary", "") + " O score não mede reputação nem confirma intrusão.", score=technical.get("score"), scope="authorized_technical_checks")]
+    entries = []
+    if include_summary:
+        entries.append(item("technical_posture", "Resumo da postura técnica", "Score académico: " + str(technical.get("score", "?")) + "/100. " + technical.get("summary", "") + " O score não mede reputação nem confirma intrusão.", score=technical.get("score"), scope="authorized_technical_checks"))
     for finding in technical.get("findings", [])[:15]:
         entries.append(item("technical", finding["title"], finding["description"] + " Recomendação: " + finding["recommendation"], severity=finding["severity"], scope="authorized_technical_checks"))
     return entries

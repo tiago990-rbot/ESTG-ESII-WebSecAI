@@ -43,7 +43,7 @@ export default function NavBar() {
       <div id="main-nav-links" className={"navlinks" + (menuOpen ? " is-open" : "")} onKeyDown={(event) => { if (event.key === "Escape") { setMenuOpen(false); document.getElementById("nav-toggle")?.focus(); } }}>
         {logged ? (
           <>
-            <Link href="/investigations" aria-current={pathname.startsWith("/investigations") ? "page" : undefined}>Investigar</Link>
+            <Link href="/investigations" aria-current={pathname.startsWith("/investigations") ? "page" : undefined}>Aplicações</Link>
             <Link href="/dashboard" aria-current={pathname === "/dashboard" ? "page" : undefined}>Análise técnica</Link>
             <Link href="/history" aria-current={pathname.startsWith("/history") ? "page" : undefined}>Histórico técnico</Link>
             <Link href="/usage" aria-current={pathname === "/usage" ? "page" : undefined}>Limites</Link>

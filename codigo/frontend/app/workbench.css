@@ -443,3 +443,11 @@ summary:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline:
   .wb-priority { gap: 12px; }
   .wb-judgements article, .wb-correlation { padding: 16px; }
 }
+.posture-diff { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.posture-diff th, .posture-diff td { text-align: left; vertical-align: top; padding: .8rem .55rem; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.posture-diff thead th { width: 29%; }
+.posture-diff thead th:first-child { width: 42%; }
+.posture-diff small { display: block; color: var(--muted); font-weight: normal; }
+@media (max-width: 600px) {
+  .posture-diff th, .posture-diff td { padding: .6rem .25rem; font-size: .82rem; }
+}

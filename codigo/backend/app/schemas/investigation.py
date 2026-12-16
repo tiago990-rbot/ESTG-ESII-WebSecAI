@@ -2,6 +2,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 class InvestigationCreate(BaseModel):
+    profile: Literal["legacy", "posture"] = "legacy"
     target: str = Field(default="", max_length=2000)
     kind: Literal["domain", "message"] = "domain"
     organization: str = Field(default="", max_length=150)
@@ -13,6 +14,8 @@ class InvestigationCreate(BaseModel):
     demo: bool = False
     @model_validator(mode="after")
     def check_input(self):
+        if self.profile == "posture" and (self.kind != "domain" or self.demo):
+            raise ValueError("A análise de postura requer um domínio.")
         if self.demo:
             return self
         if self.technical and (not self.authorized or self.kind != "domain"):
@@ -22,6 +25,10 @@ class InvestigationCreate(BaseModel):
         if self.kind == "domain" and len(self.target.strip()) < 3:
             raise ValueError("Introduza o domínio ou URL.")
         return self
+
+
+class LabLink(BaseModel):
+    project_id: str | None = Field(default=None, min_length=36, max_length=36)
 
 class Claim(BaseModel):
     model_config = ConfigDict(extra="forbid")

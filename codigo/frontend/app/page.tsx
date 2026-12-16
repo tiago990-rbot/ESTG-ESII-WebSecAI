@@ -1,9 +1,32 @@
 "use client";
+
 import Link from "next/link";
 import { useAuthConfiguration } from "@/components/AuthConfiguration";
 import InvestigationLens from "@/components/InvestigationLens";
 
 export default function HomePage() {
   const { registrationOpen } = useAuthConfiguration();
-  return <main className="container wb-home"><section className="wb-homeHero"><div><span className="eyebrow"><span className="wb-liveDot" /> Threat Intelligence · OSINT · IA</span><h1>Um olhar além<br /><em>do domínio.</em></h1><p>Uma notícia. Um indicador. Um sinal técnico.<br />Liga as pistas à sua origem e constrói uma investigação que consegues explicar.</p><div className="actions"><Link href="/investigations" className="btn primary">Abrir área de investigação →</Link>{registrationOpen === true ? <Link href="/register" className="btn wb-ghost">Criar conta</Link> : null}</div>{registrationOpen === false ? <p className="muted smallNote">Acesso reservado ao grupo. As contas são criadas pelo responsável pela instalação.</p> : null}<div className="wb-homePills"><span>Fontes identificadas</span><span>Datas com contexto</span><span>IA com referências</span></div></div><InvestigationLens /></section><section className="wb-homeMethod" aria-labelledby="method-heading"><div><span className="eyebrow">Da pista à interpretação</span><h2 id="method-heading">Mais contexto.<br /><span className="wb-softText">Melhores perguntas.</span></h2><p className="muted">Evolução do WebSec Check para investigação de ameaças. Fontes e modelos dependem dos acessos desta instalação.</p></div><div className="wb-methodSteps"><article><span>01 / Recolher</span><h3>O que foi encontrado?</h3><p>Referências públicas, fontes de ameaças e verificações técnicas autorizadas.</p></article><article><span>02 / Explorar</span><h3>De onde vem cada pista?</h3><p>Uma biblioteca filtrável, cronologia e mapa interativo de proveniência.</p></article><article><span>03 / Interpretar</span><h3>O que podemos concluir?</h3><p>Explicações ligadas às evidências e às limitações da recolha.</p></article></div></section><p className="notice">Uma referência não confirma uma intrusão. Ausência de correspondências não comprova segurança.</p></main>;
+  return (
+    <main className="container wb-home">
+      <section className="wb-homeHero">
+        <div>
+          <h1>A segurança da tua aplicação</h1>
+          <p>Vê o que está exposto, liga os resultados ao código e organiza o que merece atenção primeiro.</p>
+          <div className="actions">
+            <Link href="/investigations" className="btn primary">Analisar aplicação →</Link>
+            {registrationOpen === true && <Link href="/register" className="btn wb-ghost">Criar conta</Link>}
+          </div>
+          {registrationOpen === false && <p className="muted smallNote">Acesso reservado ao grupo.</p>}
+        </div>
+        <InvestigationLens />
+      </section>
+      <section className="grid card" aria-label="Áreas de análise">
+        <div className="wb-methodSteps">
+          <article><h2>Análise técnica</h2><p>Verifica a configuração pública do domínio e compara recolhas.</p></article>
+          <article><h2>Threat Intelligence</h2><p>Consulta fontes de exposição e abuso ligados ao domínio.</p></article>
+          <article><h2>Security Lab</h2><p>Revê código autorizado e associa a revisão à aplicação.</p></article>
+        </div>
+      </section>
+    </main>
+  );
 }

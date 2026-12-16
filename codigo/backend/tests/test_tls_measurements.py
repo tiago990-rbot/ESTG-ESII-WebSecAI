@@ -56,17 +56,17 @@ def test_negotiated_protocol_and_verified_chain(tmp_path, monkeypatch):
         def serve():
             try:
                 # The second handshake is expected to abort on hostname verification.
-                for _ in range(2):
+                for attempt in range(2):
                     conn, _ = listener.accept()
                     with conn:
                         conn.settimeout(4)
                         try:
                             with server_context.wrap_socket(conn, server_side=True):
                                 pass
-                        except ssl.SSLError as exc:
-                            failures.append(exc)
+                        except (ssl.SSLError, ConnectionResetError) as exc:
+                            failures.append((attempt, exc))
             except OSError as exc:
-                failures.append(exc)
+                failures.append((-1, exc))
 
         monkeypatch.setattr(ssl, "create_default_context", lambda: client_context)
         monkeypatch.setattr(tls_analyzer, "connect_public", lambda domain, port: socket.create_connection(address, timeout=4))
@@ -83,7 +83,8 @@ def test_negotiated_protocol_and_verified_chain(tmp_path, monkeypatch):
         for name in ("site.pem", "ca.pem")
     ]
     assert not server.is_alive()
-    assert len(failures) == 1 and isinstance(failures[0], ssl.SSLError)
+    # Windows can surface the client's rejection as a TCP reset instead of a TLS alert.
+    assert len(failures) == 1 and failures[0][0] == 1
     assert result["tls_ok"] is True and result["hostname_match"] is True
     assert result["protocol"] == "TLSv1.2"
     assert "WebSecAI Fixture CA" in result["issuer"]

@@ -11,6 +11,7 @@ from app.models.user import User
 from app.models.lab import LabProject, LabRun, LabReview
 from app.schemas.lab import ProjectCreate, ReportImport, CodeReviewRequest, FindingReview
 from app.services import lab_service, lab_input, lab_scanners
+from app.services.quotas import availability as provider_availability, require_available
 
 router=APIRouter(prefix='/api/v1/lab',tags=['security-lab'])
 
@@ -57,7 +58,9 @@ def create(data:ProjectCreate,db:Session=Depends(get_db),user:User=Depends(get_c
 
 @router.get('/{project_id}')
 def detail(project_id:str,db:Session=Depends(get_db),user:User=Depends(get_current_user)):
-    available();return lab_service.snapshot(db,owned(db,user,project_id))
+    available()
+    project = owned(db, user, project_id)
+    return {**lab_service.snapshot(db, project), "ai_availability": provider_availability(user, session=db)["ai"]}
 
 @router.post('/{project_id}/imports',status_code=201)
 def import_report(project_id:str,data:ReportImport,db:Session=Depends(get_db),user:User=Depends(get_current_user)):
@@ -79,8 +82,9 @@ def historical_run(project_id:str,run_id:str,db:Session=Depends(get_db),user:Use
 def analyze(project_id:str,task:str,data:CodeReviewRequest,tasks:BackgroundTasks,db:Session=Depends(get_db),user:User=Depends(get_current_user)):
     available()
     if task not in {'review','synthesis'}:raise HTTPException(404,'Tarefa desconhecida.')
-    project=owned(db,user,project_id);lock(db,project)
-    if not value('GROQ_API_KEY'):raise HTTPException(409,'IA sem configuração nesta instalação. Nenhuma quota consumida.')
+    project=owned(db,user,project_id)
+    require_available(user, "ai", session=db)
+    lock(db,project)
     if task=='synthesis' and not lab_service.snapshot(db,project)['findings']:raise HTTPException(409,'Sem achados para cruzar.')
     run=LabRun(id=str(uuid4()),project_id=project.id,tool='ai' if task=='review' else 'synthesis',status='running',report={})
     db.add(run);db.commit();tasks.add_task(lab_service.execute_ai,run.id)

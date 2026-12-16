@@ -250,6 +250,47 @@ def osint(target: str, organization: str) -> Result:
         return Result("partial" if evidence else "error", "Pesquisa incompleta; confirme quota, acesso e disponibilidade. As referências obtidas foram preservadas.", evidence)
     return Result("success" if evidence else "no_results", "Pesquisa pública limitada a duas consultas; confirmação e datas do incidente exigem validação.", evidence)
 
+def disclosure_search(target: str) -> Result:
+    """Find candidate public security disclosures without retaining raw excerpts."""
+    key = value("TAVILY_API_KEY")
+    if not key:
+        return Result("not_configured", "Pesquisa de divulgações sem chave Tavily.")
+    domain = parse_target(target).host
+    reserve("tavily", number("SEARCH_MONTHLY_LIMIT", 200))
+    reserve_acceptance("tavily")
+    data = json_request(
+        "POST", "https://api.tavily.com/search", headers={"Authorization": "Bearer " + key},
+        json={"query": f'"{domain}" ("data breach notice" OR "security incident disclosure" OR "violação de dados" OR "fuga de dados")',
+              "search_depth": "basic", "max_results": 8, "include_answer": False, "include_raw_content": False},
+    )
+    if not isinstance(data.get("results"), list):
+        raise SourceError()
+    exact = re.compile(r"(?<![\w.-])" + re.escape(domain) + r"(?![\w-]|\.[\w-])", re.I)
+    disclosure = re.compile(r"data breach|security incident|unauthori[sz]ed access|violação de dados|fuga de dados|acesso não autorizado", re.I)
+    impact = re.compile(r"data (?:was |were )?(?:exposed|accessed|stolen)|(?:exposed|affected|compromised) (?:accounts|customer data|personal data)|(?:dados|contas) (?:expostos|expostas|afetados|afetadas|divulgados)|notifi(?:ed|cation)|notific", re.I)
+    entries, seen = [], set()
+    for row in data["results"][:8]:
+        if not isinstance(row, dict):
+            continue
+        url = source_link(row.get("url", ""))
+        if not url:
+            continue
+        url = parse_target(url).url
+        title = str(row.get("title", ""))[:300]
+        text = f'{title} {str(row.get("content", ""))[:1200]}'
+        if url in seen or not (exact.search(text) and disclosure.search(title) and impact.search(text)):
+            continue
+        seen.add(url)
+        entries.append(item(
+            "incident_report", "Divulgação pública candidata",
+            "A pesquisa encontrou uma referência a um incidente com possível exposição de dados e menção exata do domínio. Confirma a identidade e o impacto na fonte.",
+            url, "unverified", row.get("published_date"), scope="public_security_disclosure",
+            relevance="candidate_match", matched_by="domain", identity_status="candidate",
+        ))
+    return Result("success" if entries else "no_results",
+                  "Pesquisa limitada a divulgações de segurança com menção ao domínio e indício de exposição.", entries)
+
+
 _kev_lock = threading.Lock()
 
 def kev_catalog():

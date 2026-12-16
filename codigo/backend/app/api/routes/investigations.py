@@ -9,13 +9,16 @@ from app.core.targets import parse_target
 from app.db.session import get_db
 from app.models.user import User
 from app.models.investigation import Investigation, ProviderRun, AIReport, EvidenceReview
-from app.schemas.investigation import InvestigationCreate, Question, RetryRequest, EvidenceReviewCreate
-from app.services import providers, ai_service
+from app.models.lab import LabProject
+from app.schemas.investigation import InvestigationCreate, Question, RetryRequest, EvidenceReviewCreate, LabLink
+from app.services import providers, ai_service, lab_service
+from app.services.domain_posture import compare_posture
 from app.services.investigation_service import detail, run_investigation, run_retry
 from app.services.privacy import redact
 from app.services.investigation_pdf import investigation_pdf
 
 router = APIRouter(prefix="/api/v1/investigations", tags=["investigations"])
+SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
 
 def owned(db, user, investigation_id):
     inv = db.query(Investigation).filter(Investigation.id == investigation_id, Investigation.user_id == user.id).first()
@@ -46,7 +49,22 @@ def create(data: InvestigationCreate, tasks: BackgroundTasks, db: Session = Depe
             raise HTTPException(422, str(exc)) from exc
     else:
         target, domain = "Mensagem suspeita", ""
-    inv = Investigation(id=str(uuid.uuid4()), user_id=user.id, target=target, domain=domain, kind=data.kind, organization=redact(data.organization), options={"technical": data.technical, "product": data.product.strip(), "optional_sources": sorted(set(data.optional_sources))}, is_demo=data.demo, status="queued")
+    options = {"technical": data.technical, "product": data.product.strip(), "optional_sources": sorted(set(data.optional_sources))}
+    if data.profile == "posture":
+        configured = {row["id"] for row in providers.configuration() if row["configured"]}
+        verified = {host.strip().lower() for host in value("HIBP_VERIFIED_DOMAINS").split(",")}
+        choices = {"hibp_catalog"}
+        if domain in verified and data.authorized:
+            choices.add("exposure")
+        previous_options = db.query(Investigation.options).filter_by(
+            user_id=user.id, domain=domain, kind="domain", is_demo=False,
+        ).order_by(Investigation.created_at.desc(), Investigation.id.desc()).first()
+        options = {
+            "profile": "posture", "technical": data.technical,
+            "optional_sources": sorted(configured & choices),
+            "lab_project_id": (previous_options[0] or {}).get("lab_project_id") if previous_options else None,
+        }
+    inv = Investigation(id=str(uuid.uuid4()), user_id=user.id, target=target, domain=domain, kind=data.kind, organization=redact(data.organization), options=options, is_demo=data.demo, status="queued")
     db.add(inv)
     db.commit()
     tasks.add_task(run_investigation, inv.id, redact(data.message))
@@ -61,7 +79,61 @@ def list_all(db: Session = Depends(get_db), user: User = Depends(get_current_use
 def get_one(investigation_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     from app.services.quotas import availability
     inv = owned(db, user, investigation_id)
-    return {**detail(inv), "provider_availability": {} if inv.is_demo else availability(user, session=db)}
+    history = db.query(Investigation.id, Investigation.created_at, Investigation.status).filter_by(
+        domain=inv.domain, user_id=user.id, is_demo=inv.is_demo, kind="domain",
+    ).order_by(Investigation.created_at.desc(), Investigation.id.desc()).limit(12).all() if inv.kind == "domain" else []
+    return {**detail(inv), "provider_availability": {} if inv.is_demo else availability(user, session=db),
+            "domain_history": [{"id": row.id, "created_at": row.created_at.isoformat(), "status": row.status} for row in history]}
+
+
+@router.get("/{investigation_id}/lab")
+def linked_lab(investigation_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    inv = owned(db, user, investigation_id)
+    if not lab_service.enabled() or inv.is_demo or inv.kind != "domain":
+        return {"available": False, "project": None, "relations": []}
+    project_id = inv.options.get("lab_project_id")
+    project = db.query(LabProject).filter_by(id=project_id, user_id=user.id).first() if project_id else None
+    if project is None:
+        return {"available": True, "project": None, "relations": []}
+
+    snapshot = lab_service.snapshot(db, project)
+    findings = sorted(
+        (finding for finding in snapshot["findings"]
+         if finding["review"]["status"] not in {"fixed", "false_positive"}),
+        key=lambda finding: SEVERITY_ORDER.get(finding["severity"], 99),
+    )
+    dossier = detail(inv)
+    ids = set(dossier["threat_evidence_ids"])
+    exposure = next((entry for entry in dossier["evidence"]
+                     if entry["id"] in ids and entry["provider"] == "exposure"), None)
+    secret = next((finding for finding in findings
+                   if finding["tool"] == "gitleaks" and not finding["retained_from_earlier_attempt"]), None)
+    relations = []
+    if exposure and secret:
+        relations.append({
+            "title": "Rever credenciais em duas frentes",
+            "text": "Há um registo de contas do domínio numa fuga e um alerta de segredo na revisão associada. Confirma cada sinal com o responsável. A ligação entre os dois acontecimentos continua por demonstrar.",
+            "evidence_id": exposure["id"], "finding_id": secret["id"],
+        })
+    return {
+        "available": True, "relations": relations,
+        "project": {"id": project.id, "name": project.name, "revision": project.revision,
+                    "created_at": snapshot["created_at"], "finding_count": len(findings),
+                    "findings": [{key: finding[key] for key in ("id", "title", "tool", "severity", "origin", "retained_from_earlier_attempt")}
+                                 for finding in findings[:3]]},
+    }
+
+
+@router.post("/{investigation_id}/lab")
+def link_lab(investigation_id: str, data: LabLink, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    inv = owned(db, user, investigation_id)
+    if not lab_service.enabled() or inv.is_demo or inv.kind != "domain":
+        raise HTTPException(409, "A associação ao Security Lab está indisponível neste dossiê.")
+    if data.project_id and db.query(LabProject.id).filter_by(id=data.project_id, user_id=user.id).first() is None:
+        raise HTTPException(404, "Revisão de código não encontrada.")
+    inv.options = {**inv.options, "lab_project_id": data.project_id}
+    db.commit()
+    return {"project_id": data.project_id}
 
 
 @router.post("/{investigation_id}/retry", status_code=202)
@@ -171,8 +243,11 @@ def compare(investigation_id: str, db: Session = Depends(get_db), user: User = D
     inv = owned(db, user, investigation_id)
     previous = db.query(Investigation).filter(Investigation.user_id == user.id, Investigation.domain == inv.domain, Investigation.kind == inv.kind, Investigation.is_demo == inv.is_demo, Investigation.created_at < inv.created_at, Investigation.status.in_(["completed", "partial"])).order_by(Investigation.created_at.desc()).first() if inv.kind == "domain" else None
     if previous is None:
-        return {"previous_id": None, "added": [], "removed": [], "message": "Sem investigação anterior comparável."}
+        return {"previous_id": None, "added": [], "removed": [], "changes": [], "message": "Sem investigação anterior comparável."}
     def key(e):
         return (e.provider, e.category, e.source_url, e.title, e.meta.get("cve", ""))
     a, b = {key(e): e for e in previous.evidence if e.category != "kev_general" and not e.meta.get("not_returned_in_latest_success")}, {key(e): e for e in inv.evidence if e.category != "kev_general" and not e.meta.get("not_returned_in_latest_success")}
-    return {"previous_id": previous.id, "added": [b[k].title for k in b.keys() - a.keys()], "removed": [a[k].title for k in a.keys() - b.keys()], "message": "Diferenças entre evidências recolhidas. Alterações de cobertura podem explicar os resultados."}
+    return {"previous_id": previous.id, "added": [b[k].title for k in b.keys() - a.keys()], "removed": [a[k].title for k in a.keys() - b.keys()],
+            "previous_at": previous.created_at.isoformat(), "current_at": inv.created_at.isoformat(),
+            "changes": compare_posture(detail(previous), detail(inv)),
+            "message": "Uma diferença de cobertura pode explicar alterações entre recolhas."}

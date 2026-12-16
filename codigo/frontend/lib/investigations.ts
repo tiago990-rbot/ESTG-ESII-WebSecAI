@@ -25,12 +25,18 @@ export type Investigation = InvestigationListItem & {
   technical: { score: number; risk_level: string; summary: string; details: Record<string, unknown>; findings: { title: string; description: string; recommendation: string; severity: string; category: string }[] } | null;
   message_analysis: { signals: { code: string; description: string }[]; links: string[]; assessment: string; limitation: string } | null;
   runs: ProviderRun[]; evidence: Evidence[]; previous_evidence: Evidence[]; reports: AIReport[]; retryable_providers: string[];
+  threat_evidence_ids?: string[];
+  posture_focused?: boolean;
+  domain_history?: { id: string; created_at: string; status: string }[];
   provider_availability?: Record<string, ProviderAvailability>;
   coverage_summary: { origin: "local_rules"; has_target_evidence: boolean; target_evidence_count: number; notes: string[] };
   incident_grouping: { origin: "local_rules"; groups: { id: string; reason: string; status: string; event_at: string | null; kind: string; evidence_ids: string[]; source_urls: string[]; note: string }[]; ungrouped_evidence_ids: string[]; limitation: string };
 };
-export type NewInvestigation = { kind: "domain" | "message"; target: string; organization: string; product: string; message: string; technical: boolean; authorized: boolean; demo: boolean; optional_sources?: string[] };
-export type Comparison = { previous_id: string | null; added: string[]; removed: string[]; message: string };
+export type NewInvestigation = { kind: "domain" | "message"; target: string; profile?: "posture"; organization?: string; product?: string; message?: string; technical: boolean; authorized: boolean; demo?: boolean; optional_sources?: string[] };
+export type Comparison = { previous_id: string | null; added: string[]; removed: string[]; message: string; previous_at?: string; current_at?: string; changes?: { id: string; group: string; label: string; before: string | null; after: string | null }[] };
+export type LinkedLab = { available: boolean; relations: { title: string; text: string; evidence_id: string; finding_id: string }[];
+  project: { id: string; name: string; revision: string; created_at: string; finding_count: number;
+    findings: { id: string; title: string; tool: string; severity: string; origin: string; retained_from_earlier_attempt: boolean }[] } | null };
 
 export const investigations = {
   providers: () => request<{ providers: Provider[]; demo_enabled: boolean }>("/api/v1/investigations/providers"),
@@ -38,6 +44,8 @@ export const investigations = {
   create: (data: NewInvestigation) => request<{ id: string; status: string }>("/api/v1/investigations", { method: "POST", body: JSON.stringify(data) }),
   get: (id: string, signal?: AbortSignal) => request<Investigation>("/api/v1/investigations/" + id, { signal }),
   compare: (id: string) => request<Comparison>("/api/v1/investigations/" + id + "/comparison"),
+  linkedLab: (id: string, signal?: AbortSignal) => request<LinkedLab>("/api/v1/investigations/" + id + "/lab", { signal, cache: "no-store" }),
+  linkLab: (id: string, projectId: string | null) => request<{ project_id: string | null }>("/api/v1/investigations/" + id + "/lab", { method: "POST", body: JSON.stringify({ project_id: projectId }) }),
   ask: (id: string, text: string) => request<{ model: string; report: AnalystReport }>("/api/v1/investigations/" + id + "/questions", { method: "POST", body: JSON.stringify({ text }) }),
   retry: (id: string, provider: string, authorized = false) => request<{ id: string; provider: string; status: string }>("/api/v1/investigations/" + id + "/retry", { method: "POST", body: JSON.stringify({ provider, authorized }) }),
   review: (id: string, evidenceId: string, data: { status: string; identity_status: string; note: string; previous_review_id: number | null }) => request<Investigation>("/api/v1/investigations/" + id + "/evidence/" + evidenceId + "/reviews", { method: "POST", body: JSON.stringify(data) }),

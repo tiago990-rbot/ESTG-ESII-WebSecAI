@@ -15,6 +15,8 @@ from app.services.incident_groups import candidate_groups
 from app.services.intelligence import technical_records
 from app.services.demo_report import demo_analysis
 from app.services.source_policy import selected_optional
+from app.services.domain_posture import threat_signal
+from app.models.user import User
 from app.services import passive_sources
 
 _worker_slots = threading.Semaphore(2)
@@ -35,11 +37,15 @@ def evidence_dict(e):
 def detail(inv):
     evidence = [evidence_dict(e) for e in inv.evidence if not e.meta.get("not_returned_in_latest_success")]
     previous = [evidence_dict(e) for e in inv.evidence if e.meta.get("not_returned_in_latest_success")]
+    threat_ids = [entry["id"] for entry in evidence if threat_signal(entry)]
+    if inv.options.get("profile") == "posture":
+        ids = set(threat_ids)
+        evidence = [entry for entry in evidence if entry["provider"] == "technical" or entry["id"] in ids]
     runs = [{"provider": r.provider, "status": r.status, "message": r.message, "results_count": r.results_count, "observed_at": iso(r.observed_at)} for r in inv.runs]
     digest = ai_service.context_hash(evidence, runs)
     reports = [{"id": r.id, "model": r.model, "prompt_version": r.prompt_version, "report": r.report, "created_at": iso(r.created_at), "is_current": r.evidence_hash == digest} for r in sorted(inv.reports, key=lambda r: r.id)]
     grouping = candidate_groups([entry for entry in evidence if not (entry.get("review", {}).get("is_current") and (entry["review"]["status"] == "contested" or entry["review"]["identity_status"] == "does_not_match"))], inv.domain)
-    return {"id": inv.id, "target": inv.target, "domain": inv.domain, "kind": inv.kind, "organization": inv.organization, "status": inv.status, "is_demo": inv.is_demo, "created_at": iso(inv.created_at), "finished_at": iso(inv.finished_at), "technical": inv.technical, "message_analysis": inv.message_analysis, "runs": runs, "evidence": evidence, "previous_evidence": previous, "reports": reports, "coverage_summary": summarize_coverage(evidence, runs), "incident_grouping": grouping, "retryable_providers": retryable_sources(inv, evidence, runs, reports)}
+    return {"id": inv.id, "target": inv.target, "domain": inv.domain, "kind": inv.kind, "organization": inv.organization, "status": inv.status, "is_demo": inv.is_demo, "created_at": iso(inv.created_at), "finished_at": iso(inv.finished_at), "technical": inv.technical, "message_analysis": inv.message_analysis, "runs": runs, "evidence": evidence, "previous_evidence": previous, "reports": reports, "coverage_summary": summarize_coverage(evidence, runs), "incident_grouping": grouping, "retryable_providers": retryable_sources(inv, evidence, runs, reports), "threat_evidence_ids": threat_ids, "posture_focused": inv.options.get("profile") == "posture"}
 
 
 def source_links(inv):
@@ -56,7 +62,7 @@ def source_links(inv):
 
 
 def applicable_sources(inv):
-    names = {"kev", "ai"}
+    names = {"ai"} if inv.options.get("profile") == "posture" else {"kev", "ai"}
     if source_links(inv):
         names.update({"urlhaus", "osint"} | selected_optional(inv.options))
     if inv.kind == "domain" and inv.options.get("technical"):
@@ -75,7 +81,8 @@ def retryable_sources(inv, evidence, runs, reports):
         missing = name not in statuses and inv.status in {"interrupted", "error", "partial"}
         stale_ai = name == "ai" and bool(reports) and not reports[-1]["is_current"]
         newly_supported_ai = name == "ai" and statuses.get(name) == "no_results" and bool(target_evidence(evidence))
-        if missing or stale_ai or newly_supported_ai or statuses.get(name) in RETRY_STATUSES:
+        awaiting_request = name == "ai" and statuses.get(name) == "not_requested" and bool(target_evidence(evidence))
+        if missing or stale_ai or newly_supported_ai or awaiting_request or statuses.get(name) in RETRY_STATUSES:
             eligible.append(name)
     return sorted(eligible)
 
@@ -154,6 +161,46 @@ def demo(inv_id: str):
         db.commit()
     persist_result(inv_id, "ai", providers.Result("demo", "Exemplo orientado por regras; não foi consultado um modelo de IA."))
 
+def finish_collection(inv_id):
+    with SessionLocal() as db:
+        inv = db.get(Investigation, inv_id)
+        if inv:
+            incomplete = any(run.status not in {"success", "no_results", "not_requested"} for run in inv.runs)
+            inv.status, inv.finished_at = ("partial" if incomplete else "completed"), datetime.now(timezone.utc)
+            db.commit()
+
+
+def collect_posture_sources(inv_id, target, options):
+    from app.services.quotas import availability
+
+    calls = {
+        "urlhaus": (providers.urlhaus, target),
+        "osint": (providers.disclosure_search, target),
+        "hibp_catalog": (passive_sources.hibp_catalog, target),
+        "exposure": (providers.exposure, parse_target(target).host),
+    }
+    requested = {"urlhaus", "osint"} | selected_optional(options)
+    with SessionLocal() as db:
+        inv = db.get(Investigation, inv_id)
+        if inv is None:
+            return
+        user = db.get(User, inv.user_id)
+        if user is None:
+            return
+        access = availability(user, session=db)
+    for name in sorted(requested):
+        state = access[name]
+        if state["ready"]:
+            function, argument = calls[name]
+            result = providers.guarded(function, argument)
+        else:
+            codes = {block["code"] for block in state["blocks"]}
+            status = "rate_limited" if codes & {"acceptance", "internal_limit", "external_limit", "work_window"} else "access_denied" if "external_access" in codes else "not_configured"
+            result = providers.Result(status, " ".join(state["blocked_reasons"]))
+        persist_result(inv_id, name, result)
+    persist_result(inv_id, "ai", providers.Result("not_requested", "Podes pedir uma síntese depois de veres as evidências."))
+
+
 def run_investigation(inv_id: str, message: str = ""):
     with _worker_slots:
         with SessionLocal() as db:
@@ -164,6 +211,7 @@ def run_investigation(inv_id: str, message: str = ""):
             db.commit()
             target, organization, kind, options, is_demo = inv.target, inv.organization, inv.kind, inv.options, inv.is_demo
         try:
+            focused = options.get("profile") == "posture"
             if is_demo:
                 demo(inv_id)
                 return
@@ -176,12 +224,16 @@ def run_investigation(inv_id: str, message: str = ""):
                         if inv:
                             inv.technical = technical
                             db.commit()
-                    entries = technical_records(technical, providers.item)
+                    entries = technical_records(technical, providers.item, include_summary=not focused)
                     persist_result(inv_id, "technical", providers.Result("success", "Verificações técnicas concluídas; score de postura separado da reputação.", entries))
                 except (OSError, ValueError):
                     persist_result(inv_id, "technical", providers.Result("error", "Análise técnica indisponível ou destino não permitido."))
             else:
                 persist_result(inv_id, "technical", providers.Result("not_requested", "Pedidos técnicos ao alvo não foram solicitados."))
+            if focused:
+                collect_posture_sources(inv_id, target, options)
+                finish_collection(inv_id)
+                return
             links = [target] if kind == "domain" else extract_links(message)
             if kind == "message":
                 signals = message_signals(message)
@@ -236,12 +288,7 @@ def run_investigation(inv_id: str, message: str = ""):
                 persist_result(inv_id, "ai", providers.Result(exc.status, exc.message))
             except Exception:
                 persist_result(inv_id, "ai", providers.Result("error", "Não foi possível obter uma síntese válida. As evidências foram preservadas."))
-            with SessionLocal() as db:
-                inv = db.get(Investigation, inv_id)
-                if inv:
-                    incomplete = any(r.status not in {"success", "no_results", "not_requested"} for r in inv.runs)
-                    inv.status, inv.finished_at = ("partial" if incomplete else "completed"), datetime.now(timezone.utc)
-                    db.commit()
+            finish_collection(inv_id)
         except Exception:
             # No raw exceptions or provider bodies: they may contain request metadata.
             persist_result(inv_id, "system", providers.Result("error", "Investigação interrompida por erro interno. Os resultados anteriores foram preservados."))
@@ -266,11 +313,13 @@ def retry_source_result(inv_id, provider, inv):
             current = db.get(Investigation, inv_id)
             current.technical = technical
             db.commit()
-        entries = technical_records(technical, providers.item)
+        entries = technical_records(technical, providers.item, include_summary=inv.options.get("profile") != "posture")
         return providers.Result("success", "Verificações técnicas autorizadas repetidas.", entries)
     if provider == "kev":
         return providers.guarded(providers.kev, inv.options.get("product", ""))
     if provider == "osint":
+        if inv.options.get("profile") == "posture":
+            return providers.guarded(providers.disclosure_search, links[0])
         return providers.guarded(providers.osint, links[0], inv.organization)
     if provider in {"hibp_catalog", "urlscan"}:
         return providers.guarded(getattr(passive_sources, provider), links[0])

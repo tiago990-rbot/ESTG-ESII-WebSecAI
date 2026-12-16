@@ -1,8 +1,9 @@
 import {downloadPdf,request} from './api';
+import type {ProviderAvailability} from './investigations';
 export type LabFile={path:string;content:string;lines:number;sha256:string;redacted:boolean};
 export type LabFinding={id:string;tool:string;origin:string;retained_from_earlier_attempt?:boolean;rule:string;title:string;description:string;severity:string;confidence:string;path:string;line:number;end_line:number;line_known:boolean;snippet:string;recommendation:string;regression_test:string;related_paths:string[];review:{sequence:number;status:string;note:string;actor_id?:number}};
 export type LabRun={id:string;tool:string;version:string;status:string;created_at:string;report:{findings?:LabFinding[];summary?:string;message?:string;limitations?:string[];provenance?:string;selection?:{path:string;included_lines:number;total_lines:number}[];priorities?:string[];correlations?:{finding_ids:string[];explanation:string;validation:string}[]}};
-export type LabProject={id:string;name:string;revision:string;source_digest:string;created_at:string;files:LabFile[];runs:LabRun[];findings:LabFinding[];synthesis:(LabRun&{is_current?:boolean})|null;limitations:string[]};
+export type LabProject={id:string;name:string;revision:string;source_digest:string;created_at:string;files:LabFile[];runs:LabRun[];findings:LabFinding[];synthesis:(LabRun&{is_current?:boolean})|null;limitations:string[];ai_availability?:ProviderAvailability};
 export type LabListItem={id:string;name:string;revision:string;source_digest:string;created_at:string;file_count:number};
 export type LabConfiguration={enabled:boolean;ai_configured:boolean;runner:string;note:string};
 export const lab={
