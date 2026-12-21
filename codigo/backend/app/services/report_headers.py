@@ -14,7 +14,8 @@ def header_report_lines(details: dict) -> list[str]:
         if not result:
             continue
         status = STATUS_LABELS.get(result.get("status"), "Por verificar")
-        lines.append(f"{name} · {status}. {result['reason']}")
+        line = f"{name} · {status}. {result['reason']}"
         if result.get("value") is not None:
-            lines.append("Valor observado: " + (result["value"].replace("\n", " / ") or "(vazio)"))
+            line += "\nValor observado: " + (result["value"].replace("\n", " / ") or "(vazio)")
+        lines.append(line)
     return lines

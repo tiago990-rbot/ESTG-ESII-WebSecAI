@@ -2,6 +2,7 @@ from app.core.targets import PublicResponse
 from app.services.analyzers.http_analyzer import analyze_http
 from app.services.analyzers.score_service import calculate_score
 from app.services.analyzers.security_headers import assess_security_headers
+from app.services.domain_posture import compare_posture
 from app.services.report_headers import header_report_lines
 from app.services.scan_explanations import scan_checks
 
@@ -62,3 +63,41 @@ def test_distinguishes_missing_headers_from_invalid_or_unverified_values():
     assert header_report_lines({"http": {"headers": {"hsts": True}}}) == [
         "Sem valores de cabeçalhos recolhidos nesta análise.",
     ]
+
+
+def test_csp_report_urls_redact_relative_queries_fragments_and_userinfo():
+    for destination in (
+        "/reports?code=SYNTHETIC",
+        "reports#SYNTHETIC",
+        "//user:SYNTHETIC@reports.example/path",
+        "https://reports.example/path?a=1;code=SYNTHETIC,more",
+    ):
+        headers = {"content-security-policy": f"report-uri {destination}; default-src 'self'"}
+        results = assess_security_headers(headers, {}, https=True)
+        assert results["csp"]["status"] == "present"
+        assert "[omitido]" in results["csp"]["value"]
+        assert "; default-src 'self'" in results["csp"]["value"]
+        assert "SYNTHETIC" not in str(results)
+        assert "SYNTHETIC" not in str(header_report_lines({"http": {"header_assessments": results}}))
+
+
+def test_comparison_uses_only_measurements_shared_with_legacy_headers():
+    def snapshot(http):
+        return {
+            "technical": {"details": {"http": http}},
+            "runs": [{"provider": "technical", "status": "success"}],
+            "evidence": [],
+        }
+
+    presence = {"hsts": True, "x_frame_options": False}
+    old = snapshot({"headers": presence})
+    def measured(value):
+        raw = {"strict-transport-security": value}
+        return snapshot({"headers": presence, "header_assessments": assess_security_headers(raw, {}, True)})
+
+    good, disabled = measured("max-age=31536000"), measured("max-age=0")
+    assert compare_posture(old, good) == []
+    assert compare_posture(old, disabled) == []
+    assert compare_posture(good, disabled)[0]["after"] == "Mal configurado"
+    absent = snapshot({"headers": {"hsts": False, "x_frame_options": False}})
+    assert [row["id"] for row in compare_posture(absent, good)] == ["headers.hsts"]

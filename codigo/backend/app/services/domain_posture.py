@@ -28,6 +28,13 @@ def compare_posture(before: dict, after: dict) -> list[dict]:
         technical = snapshot.get("technical") or {}
         return {entry["check_id"]: entry for entry in scan_checks(technical.get("details") or {})}
 
+    def header_state(snapshot, name):
+        details = (snapshot.get("technical") or {}).get("details") or {}
+        http = details.get("http") or {}
+        present = (http.get("headers") or {}).get(name)
+        assessed = bool((http.get("header_assessments") or {}).get(name))
+        return present, assessed
+
     def runs(snapshot):
         return {run["provider"]: run["status"] for run in snapshot["runs"]}
 
@@ -44,6 +51,13 @@ def compare_posture(before: dict, after: dict) -> list[dict]:
     for key in dict.fromkeys([*earlier_checks, *current_checks]) if technical_changed else ():
         previous, current = earlier_checks.get(key, {}), current_checks.get(key, {})
         old, new = previous.get("observation"), current.get("observation")
+        if key.startswith("headers.") and old != new:
+            # Older collections stored only presence. A new label is not a change.
+            name = key.removeprefix("headers.")
+            was_present, was_assessed = header_state(before, name)
+            is_present, is_assessed = header_state(after, name)
+            if isinstance(was_present, bool) and was_present is is_present and not (was_assessed and is_assessed):
+                continue
         if old != new:
             changes.append({
                 "id": key, "group": "Análise técnica", "label": (current or previous)["label"],

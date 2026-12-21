@@ -48,8 +48,10 @@ def _evidence_value(values: list[str]) -> tuple[str, bool]:
     # Do not retain single-response CSP nonces or URL credentials/query strings.
     text = "\n".join(values)
     text = re.sub(r"(?i)'nonce-[^'\s]+'", "'nonce-[omitido]'", text)
-    text = re.sub(r'(?i)(https?://)[^/\s"\x27<>]*@', r"\1[omitido]@", text)
-    text = re.sub(r'(?i)(https?://[^\s"\x27<>?#]+)[?#][^\s"\x27<>;,]*', r"\1[omitido]", text)
+    # CSP report destinations can be absolute, scheme-relative or relative.
+    # A query may itself contain commas and semicolons.
+    text = re.sub(r'//[^/\s"<>?#]*@', '//[omitido]@', text)
+    text = re.sub(r'[?#][^\s"]*', lambda m: "[omitido];" if m[0].endswith(";") else "[omitido]", text)
     text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", text)
     truncated = len(text) > MAX_STORAGE
     return text[:MAX_STORAGE], truncated

@@ -164,10 +164,10 @@ def generate_scan_pdf(scan, findings) -> bytes:
         ])
 
     headers = header_report_lines(details)
-    if headers:
-        story.append(_p("Cabeçalhos de segurança", "heading"))
-        for line in headers:
-            story.extend([_p(line, "small"), Spacer(1, 2)])
+    for index_header, line in enumerate(headers):
+        heading = [_p("Cabeçalhos de segurança", "heading")] if index_header == 0 else []
+        story.append(KeepTogether(heading + [_p(part, "small") for part in line.split("\n")]))
+        story.append(Spacer(1, 2))
 
     tls_lines = tls_report_lines(details)
     if tls_lines:

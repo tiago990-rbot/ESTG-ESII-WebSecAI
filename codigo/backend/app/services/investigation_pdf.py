@@ -251,10 +251,9 @@ def investigation_pdf(snapshot: dict, exported_at=None) -> bytes:
         for line in tls_report_lines(technical.get("details") or {}):
             add(line)
         headers = header_report_lines(technical.get("details") or {})
-        if headers:
-            add("Cabeçalhos de segurança", "h3")
-            for line in headers:
-                add(line, "small")
+        for index_header, line in enumerate(headers):
+            heading = [paragraph("Cabeçalhos de segurança", "h3")] if index_header == 0 else []
+            story.append(KeepTogether(heading + [paragraph(line, "small")]))
         note("Score académico de configuração. Não é uma certificação, não mede reputação e não comprova que uma falha tenha sido explorada.")
         technical_refs = [entry["id"] for entry in entries if entry.get("category") == "technical_posture"]
         refs(technical_refs)
