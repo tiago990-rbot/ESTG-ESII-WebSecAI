@@ -1,6 +1,6 @@
 from http.cookies import SimpleCookie
 from app.core.targets import public_get
-SECURITY_HEADERS = {"strict-transport-security": "hsts", "content-security-policy": "csp", "x-content-type-options": "x_content_type_options", "referrer-policy": "referrer_policy", "permissions-policy": "permissions_policy", "x-frame-options": "x_frame_options"}
+from app.services.analyzers.security_headers import SECURITY_HEADERS, assess_security_headers
 
 def analyze_http(domain: str) -> dict:
     authority = f"[{domain}]" if ":" in domain else domain
@@ -28,6 +28,9 @@ def analyze_http(domain: str) -> dict:
         except Exception:
             continue
     result.update({"status_code": response.status_code, "final_url": response.url, "headers": {short: name in response.headers for name, short in SECURITY_HEADERS.items()}})
+    result["header_assessments"] = assess_security_headers(
+        response.headers, response.header_fields or {}, https=response.url.startswith("https://"),
+    )
     result["headers"].update({"server_header": response.headers.get("server"), "x_powered_by": response.headers.get("x-powered-by")})
     result["cookies"] = {"has_cookies": bool(cookie_list), "total": len(cookie_list), "all_secure": all(bool(c["secure"]) for c in cookie_list) if cookie_list else None, "all_httponly": all(bool(c["httponly"]) for c in cookie_list) if cookie_list else None, "all_samesite": all(bool(c["samesite"]) for c in cookie_list) if cookie_list else None}
     return result

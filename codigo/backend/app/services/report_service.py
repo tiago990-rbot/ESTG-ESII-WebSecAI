@@ -10,6 +10,7 @@ from reportlab.platypus import CondPageBreak, KeepTogether, Paragraph, SimpleDoc
 
 from app.services.investigation_pdf import AMBER, INK, LINE, MUTED, PALE, TEAL, date_label, draw_eye
 from app.services.report_tls import tls_report_lines
+from app.services.report_headers import header_report_lines
 from app.services.scan_explanations import scan_checks
 from app.services.scan_service import saved_explanations, stored_scan_details
 
@@ -161,6 +162,12 @@ def generate_scan_pdf(scan, findings) -> bytes:
             _p("Evidências técnicas", "heading"),
             _p("Esta análise não tem medições detalhadas guardadas."),
         ])
+
+    headers = header_report_lines(details)
+    if headers:
+        story.append(_p("Cabeçalhos de segurança", "heading"))
+        for line in headers:
+            story.extend([_p(line, "small"), Spacer(1, 2)])
 
     tls_lines = tls_report_lines(details)
     if tls_lines:

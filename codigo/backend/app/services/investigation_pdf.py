@@ -10,6 +10,7 @@ from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, PageBreak, 
 from app.services.intelligence import QUESTIONS, CONFIDENCE, JUDGEMENT, CORRELATION, ASSESSMENT, safe_source
 from app.services.investigation_pdf_visuals import TimelineVisual, ModuleVolumeVisual, RelationVisual, graph_data, balanced_pages
 from app.services.report_tls import tls_report_lines
+from app.services.report_headers import header_report_lines
 
 INK = colors.HexColor("#112b38")
 TEAL = colors.HexColor("#147b73")
@@ -249,6 +250,11 @@ def investigation_pdf(snapshot: dict, exported_at=None) -> bytes:
         add(technical.get("summary", ""))
         for line in tls_report_lines(technical.get("details") or {}):
             add(line)
+        headers = header_report_lines(technical.get("details") or {})
+        if headers:
+            add("Cabeçalhos de segurança", "h3")
+            for line in headers:
+                add(line, "small")
         note("Score académico de configuração. Não é uma certificação, não mede reputação e não comprova que uma falha tenha sido explorada.")
         technical_refs = [entry["id"] for entry in entries if entry.get("category") == "technical_posture"]
         refs(technical_refs)

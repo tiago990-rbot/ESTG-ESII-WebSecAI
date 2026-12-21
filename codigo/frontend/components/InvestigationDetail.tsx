@@ -10,6 +10,7 @@ import EvidenceTimeline from "./EvidenceTimeline";
 import IntelligenceBrief from "./IntelligenceBrief";
 import DomainLabPanel from "./DomainLabPanel";
 import TlsMeasurements from "./TlsMeasurements";
+import HeaderAssessments from "./HeaderAssessments";
 
 const EvidenceGraph = dynamic(() => import("./EvidenceGraph"), { ssr: false, loading: () => <p role="status" className="muted">A construir o mapa de proveniência…</p> });
 const sourceNames = new Set(["urlhaus", "osint", "exposure", "hibp_catalog"]);
@@ -200,6 +201,10 @@ export default function InvestigationDetail({ id }: { id: string }) {
                 <div className="sectionHeading"><h2>Análise técnica</h2><strong className="wb-score">{data.technical.score}<span>/100</span></strong></div>
                 <p>{data.technical.summary}</p>
                 <TlsMeasurements value={data.technical.details?.tls} />
+                <details className="wb-disclosure">
+                  <summary>Cabeçalhos de segurança</summary>
+                  <HeaderAssessments http={data.technical.details?.http} />
+                </details>
                 <details className="wb-disclosure">
                   <summary>Ver resultados técnicos</summary>
                   {findings.map((finding, index) => <div className="technicalFinding" key={index}><h3>{finding.title}</h3><p>{finding.description}</p><p className="muted">{finding.recommendation}</p></div>)}

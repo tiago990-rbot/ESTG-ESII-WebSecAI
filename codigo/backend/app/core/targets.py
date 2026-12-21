@@ -82,6 +82,7 @@ class PublicResponse:
     status_code: int
     headers: dict
     cookie_headers: list[str]
+    header_fields: dict[str, list[str]] | None = None
 
 def public_get(url: str, max_redirects: int = 4) -> PublicResponse:
     for hop in range(max_redirects + 1):
@@ -92,14 +93,17 @@ def public_get(url: str, max_redirects: int = 4) -> PublicResponse:
             connection.sock = ssl.create_default_context().wrap_socket(raw_socket, server_hostname=target.host) if target.scheme == "https" else raw_socket
             connection.request("GET", urlsplit(target.url).path or "/", headers={"Host": urlsplit(target.url).netloc, "User-Agent": "WebSecAI/0.1 Academic", "Accept": "*/*", "Connection": "close"})
             response = connection.getresponse()
-            headers = {k.lower(): v for k, v in response.getheaders()}
+            header_fields: dict[str, list[str]] = {}
+            for name, value in response.getheaders():
+                header_fields.setdefault(name.lower(), []).append(value)
+            headers = {name: values[-1] for name, values in header_fields.items()}
             cookies = response.headers.get_all("Set-Cookie") or []
             if response.status in {301, 302, 303, 307, 308} and headers.get("location"):
                 if hop == max_redirects:
                     raise ValueError("Limite de redirecionamentos atingido.")
                 url = urljoin(target.url, headers["location"])
                 continue
-            return PublicResponse(target.url, response.status, headers, cookies)
+            return PublicResponse(target.url, response.status, headers, cookies, header_fields)
         finally:
             connection.close()
             raw_socket.close()

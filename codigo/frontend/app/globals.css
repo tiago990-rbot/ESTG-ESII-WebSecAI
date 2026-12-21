@@ -392,3 +392,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   .profileHero { grid-template-columns: 1fr; }
   .profileHeroActions { justify-content: flex-start; }
 }
+.headerAssessments { margin: .8rem 0; }
+.headerAssessment { padding: .55rem 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.headerAssessment dt { display: flex; gap: .4rem .6rem; justify-content: space-between; align-items: center; flex-wrap: wrap; }
+.headerAssessment dd { margin: .25rem 0 0; }
+.headerAssessment code { display: block; padding: .4rem .55rem; white-space: pre-wrap; background: var(--panel-2); border-radius: 6px; }
+.headerAssessment p { margin: .35rem 0 0; }

@@ -90,7 +90,14 @@ def calculate_score(details: dict) -> dict:
         ("x_frame_options", "X-Frame-Options não detetado", 4, "medium", "Adicionar X-Frame-Options ou usar frame-ancestors na CSP quando aplicável."),
     ]
     for key, title, penalty, severity, recommendation in header_penalties:
-        if headers.get(key) is False:
+        assessment = http.get("header_assessments", {}).get(key, {})
+        if assessment.get("status") == "misconfigured":
+            score -= penalty
+            readable = title.replace(" não detetado", "").replace(" não detetada", "")
+            findings.append(_finding(
+                f"{readable} mal configurado", severity, "headers", assessment["reason"], recommendation,
+            ))
+        elif headers.get(key) is False:
             score -= penalty
             readable = title.replace(" não detetado", "").replace(" não detetada", "")
             findings.append(_finding(

@@ -1,6 +1,7 @@
 import type { ScanDetail } from "@/lib/types";
 import { formatDate } from "@/lib/scan-helpers";
 import TlsMeasurements from "./TlsMeasurements";
+import HeaderAssessments from "./HeaderAssessments";
 
 function yesNo(value: boolean | null | undefined) {
   if (value === true) return { label: "Sim", className: "status ok" };
@@ -48,15 +49,6 @@ export default function AnalysisDashboard({ scan }: { scan: ScanDetail }) {
   const headers = http.headers || {};
   const cookies = http.cookies || {};
   const publicFiles = details.public_files || {};
-
-  const headerLabels: { key: string; label: string; help: string }[] = [
-    { key: "hsts", label: "HSTS", help: "Força o browser a usar HTTPS." },
-    { key: "csp", label: "Content-Security-Policy", help: "Ajuda a reduzir XSS e injeção de scripts." },
-    { key: "x_content_type_options", label: "X-Content-Type-Options", help: "Reduz interpretação indevida de ficheiros." },
-    { key: "referrer_policy", label: "Referrer-Policy", help: "Controla informação enviada no referrer." },
-    { key: "permissions_policy", label: "Permissions-Policy", help: "Limita permissões do browser." },
-    { key: "x_frame_options", label: "X-Frame-Options", help: "Ajuda contra clickjacking." },
-  ];
 
   return (
     <div className="analysisDashboard">
@@ -128,13 +120,10 @@ export default function AnalysisDashboard({ scan }: { scan: ScanDetail }) {
           <div className="miniCardTitle">
             <span className="iconBubble">🧱</span>
             <div>
-              <h3>Headers de segurança</h3>
-              <p>Proteções recomendadas no browser. “Não” significa que o header não foi detetado nesta resposta, não necessariamente que o site está vulnerável.</p>
+              <h3>Cabeçalhos de segurança</h3>
             </div>
           </div>
-          {headerLabels.map((item) => (
-            <CheckRow key={item.key} label={item.label} value={headers[item.key]} help={item.help} />
-          ))}
+          <HeaderAssessments http={http} />
           <InfoRow label="Header Server" value={headers.server_header ? `Exposto: ${headers.server_header}` : "Não exposto"} />
           <InfoRow label="X-Powered-By" value={headers.x_powered_by ? `Exposto: ${headers.x_powered_by}` : "Não exposto"} />
         </section>

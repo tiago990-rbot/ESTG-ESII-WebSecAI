@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.core.config import value
 from app.schemas.scan import ScanExplanation, ScanExplanations
 from app.services import ai_service, providers
+from app.services.analyzers.security_headers import STATUS_LABELS
 
 
 CHECKS = (
@@ -78,7 +79,10 @@ def scan_checks(details: dict) -> list[dict[str, str]]:
             or (key == "robots_txt_found" and values.get("robots_error"))
             or (key == "sitemap_xml_found" and values.get("sitemap_error"))
         )
-        if isinstance(measurement, bool) and not unknown:
+        header_assessment = _mapping(_mapping(http.get("header_assessments")).get(key)) if group == "headers" else {}
+        if header_assessment.get("status") in STATUS_LABELS:
+            observation = STATUS_LABELS[header_assessment["status"]]
+        elif isinstance(measurement, bool) and not unknown:
             observation = "Sim" if measurement else "Não observado"
         elif key == "days_remaining" and type(measurement) is int:
             observation = str(measurement)
