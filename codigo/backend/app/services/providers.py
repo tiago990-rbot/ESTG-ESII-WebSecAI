@@ -31,7 +31,7 @@ class SourceError(Exception):
 def json_request(method: str, url: str, **kwargs):
     # All caller URLs are fixed provider endpoints, never user-selected hosts.
     from app.services import quotas
-    provider = {"api.groq.com":"groq", "api.tavily.com":"tavily", "urlhaus-api.abuse.ch":"urlhaus", "checkurl.phishtank.com":"phishtank", "haveibeenpwned.com":"hibp_catalog", "urlscan.io":"urlscan"}.get(urlsplit(url).hostname)
+    provider = {"api.groq.com":"groq", "api.tavily.com":"tavily", "urlhaus-api.abuse.ch":"urlhaus", "checkurl.phishtank.com":"phishtank", "haveibeenpwned.com":"hibp_catalog", "urlscan.io":"urlscan", "api.first.org":"epss"}.get(urlsplit(url).hostname)
     scope = kwargs.get("json", {}).get("model", "account") if provider == "groq" else "account"
     if provider == "hibp_catalog" and '/breachedDomain/' in url:provider='exposure'
     if provider:
@@ -256,39 +256,51 @@ def disclosure_search(target: str) -> Result:
     if not key:
         return Result("not_configured", "Pesquisa de divulgações sem chave Tavily.")
     domain = parse_target(target).host
+    preferred = sorted({domain, "cncs.gov.pt", "cnpd.pt", "enisa.europa.eu", "cisa.gov"})
     reserve("tavily", number("SEARCH_MONTHLY_LIMIT", 200))
     reserve_acceptance("tavily")
     data = json_request(
         "POST", "https://api.tavily.com/search", headers={"Authorization": "Bearer " + key},
-        json={"query": f'"{domain}" ("data breach notice" OR "security incident disclosure" OR "violação de dados" OR "fuga de dados")',
-              "search_depth": "basic", "max_results": 8, "include_answer": False, "include_raw_content": False},
+        json={"query": f'"{domain}" ("data breach notice" OR "security incident disclosure" OR "violação de dados" OR "fuga de dados" OR "incidente de segurança")',
+              "search_depth": "basic", "max_results": 10, "include_answer": False, "include_raw_content": False,
+              "include_domains": preferred, "include_domains_mode": "prefer", "include_published_date": True},
     )
     if not isinstance(data.get("results"), list):
         raise SourceError()
     exact = re.compile(r"(?<![\w.-])" + re.escape(domain) + r"(?![\w-]|\.[\w-])", re.I)
-    disclosure = re.compile(r"data breach|security incident|unauthori[sz]ed access|violação de dados|fuga de dados|acesso não autorizado", re.I)
+    disclosure = re.compile(r"data breach|security incident|unauthori[sz]ed access|violação de dados|fuga de dados|acesso não autorizado|incidente de segurança", re.I)
     impact = re.compile(r"data (?:was |were )?(?:exposed|accessed|stolen)|(?:exposed|affected|compromised) (?:accounts|customer data|personal data)|(?:dados|contas) (?:expostos|expostas|afetados|afetadas|divulgados)|notifi(?:ed|cation)|notific", re.I)
     entries, seen = [], set()
-    for row in data["results"][:8]:
+    for row in data["results"][:10]:
         if not isinstance(row, dict):
             continue
         url = source_link(row.get("url", ""))
         if not url:
             continue
-        url = parse_target(url).url
+        publisher = parse_target(url).host
         title = str(row.get("title", ""))[:300]
         text = f'{title} {str(row.get("content", ""))[:1200]}'
-        if url in seen or not (exact.search(text) and disclosure.search(title) and impact.search(text)):
+        if not (exact.search(text) and disclosure.search(title) and impact.search(text)):
             continue
-        seen.add(url)
-        entries.append(item(
+        # Tracking queries and duplicate headlines add no independent evidence.
+        identity = re.sub(r"\W+", " ", title.lower()).strip()
+        group = "preferred_publisher" if any(publisher == host or publisher.endswith("." + host) for host in preferred) else "public_reference"
+        entries.append((group, identity, item(
             "incident_report", "Divulgação pública candidata",
             "A pesquisa encontrou uma referência a um incidente com possível exposição de dados e menção exata do domínio. Confirma a identidade e o impacto na fonte.",
             url, "unverified", row.get("published_date"), scope="public_security_disclosure",
-            relevance="candidate_match", matched_by="domain", identity_status="candidate",
-        ))
-    return Result("success" if entries else "no_results",
-                  "Pesquisa limitada a divulgações de segurança com menção ao domínio e indício de exposição.", entries)
+            relevance="candidate_match", matched_by="domain", identity_status="candidate", publisher_group=group,
+        )))
+    selected = []
+    for _, identity, entry in sorted(entries, key=lambda row: row[0] != "preferred_publisher"):
+        keys = {("url", entry["source_url"])}
+        if entry["published_at"] and len(identity.split()) >= 5:
+            keys.add(("headline", identity, entry["published_at"][:10]))
+        if not keys & seen:
+            selected.append(entry)
+            seen.update(keys)
+    return Result("success" if selected else "no_results",
+                  "Pesquisa de divulgações de segurança com menção ao domínio e indício de exposição. Prioridade a comunicados e organismos oficiais.", selected[:8])
 
 
 _kev_lock = threading.Lock()
@@ -343,7 +355,8 @@ def configuration():
         {"id": "urlhaus", "name": "URLhaus", "configured": bool(value("URLHAUS_AUTH_KEY")), "purpose": "URLs associadas a malware"},
         {"id": "phishtank", "name": "PhishTank", "configured": bool(value("PHISHTANK_API_KEY")) or (value("PHISHTANK_ANONYMOUS_ENABLED", "false").lower() == "true" and number("PHISHTANK_DAILY_LIMIT", 0) > 0), "purpose": "Consulta de phishing por URL exato"},
         {"id": "osint", "name": "Pesquisa pública", "configured": bool(value("TAVILY_API_KEY")), "purpose": "Notícias, fóruns e relatórios via Tavily"},
-        {"id": "kev", "name": "CISA KEV", "configured": True, "purpose": "Alertas gerais de exploração conhecida; sem chave"},
+        {"id": "kev", "name": "CISA KEV", "configured": True, "purpose": "Exploração conhecida para CVEs da revisão do Lab"},
+        {"id": "epss", "name": "FIRST EPSS", "configured": True, "purpose": "Estimativa de exploração para CVEs da revisão do Lab"},
         {"id": "ai", "name": "Assistente IA", "configured": bool(value("GROQ_API_KEY")), "purpose": "Síntese por Groq com referências"},
         {"id": "exposure", "name": "Exposição de dados", "configured": bool(value("HIBP_API_KEY") and value("HIBP_VERIFIED_DOMAINS")), "purpose": "HIBP para domínios verificados; acesso condicionado"},
         {"id": "intelx", "name": "Intelligence X", "configured": False, "purpose": "Extensão condicionada a licença; sem integração ativa"},
@@ -353,13 +366,14 @@ def configuration():
         "phishtank": ("account_key", "Requer um limite diário e uma chave ou a ativação do modo sem chave pelo responsável.", "https://phishtank.org/api_info.php"),
         "osint": ("account_key", "Conta Tavily e chave privada. Pesquisas limitadas pela quota local e pelo plano escolhido.", "https://docs.tavily.com/documentation/api-credits"),
         "kev": ("none", "Catálogo público, sem conta. Os alertas gerais não comprovam um ataque ao domínio.", "https://www.cisa.gov/known-exploited-vulnerabilities-catalog"),
+        "epss": ("none", "Dados públicos sem conta, consultados em lote por CVE a pedido. O limite mostrado pertence ao WebSecAI.", "https://www.first.org/epss/data.html"),
         "ai": ("account_key", "Conta Groq e chave privada. A existência da configuração não comprova a qualidade das respostas.", "https://console.groq.com/docs/quickstart"),
         "exposure": ("subscription_verified_domain", "Requer subscrição HIBP elegível, chave, domínio verificado e um limite diário. Devolve contagens de contas desse domínio.", "https://haveibeenpwned.com/API/v3"),
         "intelx": ("not_implemented", "Extensão futura sem integração ativa. Adicionar uma chave não ativa este módulo; a utilização num produto depende de licença adequada.", "https://intelx.io/product"),
     }
     for row in rows:
         requirement, note, documentation = requirements[row["id"]]
-        group = {"urlhaus": "essential", "osint": "essential", "ai": "analysis", "kev": "context", "intelx": "future"}.get(row["id"], "optional")
+        group = {"urlhaus": "essential", "osint": "essential", "ai": "analysis", "kev": "context", "epss": "context", "intelx": "future"}.get(row["id"], "optional")
         limit = number("SEARCH_MONTHLY_LIMIT", 200) if row["id"] == "osint" else number("AI_DAILY_LIMIT", 10) if row["id"] == "ai" else 1
         row.update(implemented=row["id"] != "intelx", group=group, ready=row["configured"] and limit > 0, access_requirement=requirement, setup_note=note, documentation_url=documentation)
         if row["id"] in {"ai", "osint"}:

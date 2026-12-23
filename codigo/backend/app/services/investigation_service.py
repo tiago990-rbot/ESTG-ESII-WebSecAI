@@ -16,6 +16,7 @@ from app.services.intelligence import technical_records
 from app.services.demo_report import demo_analysis
 from app.services.source_policy import selected_optional
 from app.services.domain_posture import threat_signal
+from app.services.posture_priorities import lab_brief
 from app.models.user import User
 from app.services import passive_sources
 
@@ -38,14 +39,19 @@ def detail(inv):
     evidence = [evidence_dict(e) for e in inv.evidence if not e.meta.get("not_returned_in_latest_success")]
     previous = [evidence_dict(e) for e in inv.evidence if e.meta.get("not_returned_in_latest_success")]
     threat_ids = [entry["id"] for entry in evidence if threat_signal(entry)]
-    if inv.options.get("profile") == "posture":
+    focused = inv.options.get("profile") == "posture"
+    if focused:
         ids = set(threat_ids)
         evidence = [entry for entry in evidence if entry["provider"] == "technical" or entry["id"] in ids]
     runs = [{"provider": r.provider, "status": r.status, "message": r.message, "results_count": r.results_count, "observed_at": iso(r.observed_at)} for r in inv.runs]
-    digest = ai_service.context_hash(evidence, runs)
+    brief = None
+    if focused and not inv.is_demo:
+        brief, lab_evidence = lab_brief(inv, evidence, runs)
+        evidence.extend(lab_evidence)
+    digest = ai_service.context_hash(evidence, runs, brief)
     reports = [{"id": r.id, "model": r.model, "prompt_version": r.prompt_version, "report": r.report, "created_at": iso(r.created_at), "is_current": r.evidence_hash == digest} for r in sorted(inv.reports, key=lambda r: r.id)]
     grouping = candidate_groups([entry for entry in evidence if not (entry.get("review", {}).get("is_current") and (entry["review"]["status"] == "contested" or entry["review"]["identity_status"] == "does_not_match"))], inv.domain)
-    return {"id": inv.id, "target": inv.target, "domain": inv.domain, "kind": inv.kind, "organization": inv.organization, "status": inv.status, "is_demo": inv.is_demo, "created_at": iso(inv.created_at), "finished_at": iso(inv.finished_at), "technical": inv.technical, "message_analysis": inv.message_analysis, "runs": runs, "evidence": evidence, "previous_evidence": previous, "reports": reports, "coverage_summary": summarize_coverage(evidence, runs), "incident_grouping": grouping, "retryable_providers": retryable_sources(inv, evidence, runs, reports), "threat_evidence_ids": threat_ids, "posture_focused": inv.options.get("profile") == "posture"}
+    return {"id": inv.id, "target": inv.target, "domain": inv.domain, "kind": inv.kind, "organization": inv.organization, "status": inv.status, "is_demo": inv.is_demo, "created_at": iso(inv.created_at), "finished_at": iso(inv.finished_at), "technical": inv.technical, "message_analysis": inv.message_analysis, "runs": runs, "evidence": evidence, "previous_evidence": previous, "reports": reports, "coverage_summary": summarize_coverage(evidence, runs), "incident_grouping": grouping, "retryable_providers": retryable_sources(inv, evidence, runs, reports), "threat_evidence_ids": threat_ids, "posture_focused": focused, "brief": brief}
 
 
 def source_links(inv):
@@ -352,9 +358,9 @@ def run_retry(inv_id: str, provider: str):
         persist_result(inv_id, provider, providers.Result("running", "A repetir apenas este módulo."))
         try:
             if provider == "ai":
-                report, model = ai_service.generate(snapshot["evidence"], snapshot["target"], snapshot["runs"])
+                report, model = ai_service.generate_for_dossier(snapshot)
                 with SessionLocal() as db:
-                    db.add(AIReport(investigation_id=inv_id, model=model, prompt_version=ai_service.PROMPT_VERSION, evidence_hash=ai_service.context_hash(snapshot["evidence"], snapshot["runs"]), report=report))
+                    db.add(AIReport(investigation_id=inv_id, model=model, prompt_version=ai_service.dossier_prompt_version(snapshot), evidence_hash=ai_service.dossier_hash(snapshot), report=report))
                     db.commit()
                 result = providers.Result("success", "Síntese atualizada para as evidências e cobertura atuais.")
             else:

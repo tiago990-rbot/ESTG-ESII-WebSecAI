@@ -32,6 +32,8 @@ def specs():
     return {"tavily": (number("SEARCH_MONTHLY_LIMIT", 200), "month", 1000),
             "urlhaus": (number("URLHAUS_DAILY_LIMIT",20),"day",100),
             "kev": (number("KEV_DAILY_LIMIT",5),"day",20),
+            "epss": (number("POSTURE_EPSS_DAILY_LIMIT",10),"day",50),
+            "epss_minute": (1,"minute",1),
             "exposure": (number("HIBP_VERIFIED_DAILY_LIMIT",0),"day",20),
             "groq": (number("AI_DAILY_LIMIT", 10), "day", 100),
             "groq_minute": (1, "minute", 1),

@@ -20,6 +20,15 @@ export type IntelligenceAnalysis = {
 export type AnalystReport = { summary: string; observations: Claim[]; recommendations: Claim[]; limitations: string[]; intelligence?: IntelligenceAnalysis | null };
 export type AIReport = { id: number; model: string; prompt_version: string; created_at: string; report: AnalystReport; is_current: boolean };
 export type InvestigationListItem = { id: string; target: string; domain: string; kind: string; status: string; is_demo: boolean; created_at: string };
+export type DomainPriority = { priority: "P1" | "P2" | "P3"; title: string; reason: string; validation: string; evidence_ids: string[]; finding_id: string | null };
+export type DomainBrief = {
+  project: { id: string; revision: string } | null;
+  priorities: DomainPriority[];
+  cve_count: number;
+  exploitation: { source: string; status: string; message: string }[];
+  exploitation_checked_at: string | null;
+  retained_sources: string[];
+};
 export type Investigation = InvestigationListItem & {
   organization: string; finished_at: string | null;
   technical: { score: number; risk_level: string; summary: string; details: Record<string, unknown>; findings: { title: string; description: string; recommendation: string; severity: string; category: string }[] } | null;
@@ -27,6 +36,7 @@ export type Investigation = InvestigationListItem & {
   runs: ProviderRun[]; evidence: Evidence[]; previous_evidence: Evidence[]; reports: AIReport[]; retryable_providers: string[];
   threat_evidence_ids?: string[];
   posture_focused?: boolean;
+  brief?: DomainBrief | null;
   domain_history?: { id: string; created_at: string; status: string }[];
   provider_availability?: Record<string, ProviderAvailability>;
   coverage_summary: { origin: "local_rules"; has_target_evidence: boolean; target_evidence_count: number; notes: string[] };
@@ -46,6 +56,7 @@ export const investigations = {
   compare: (id: string) => request<Comparison>("/api/v1/investigations/" + id + "/comparison"),
   linkedLab: (id: string, signal?: AbortSignal) => request<LinkedLab>("/api/v1/investigations/" + id + "/lab", { signal, cache: "no-store" }),
   linkLab: (id: string, projectId: string | null) => request<{ project_id: string | null }>("/api/v1/investigations/" + id + "/lab", { method: "POST", body: JSON.stringify({ project_id: projectId }) }),
+  refreshPriorities: (id: string) => request<Investigation>("/api/v1/investigations/" + id + "/priorities/refresh", { method: "POST" }),
   ask: (id: string, text: string) => request<{ model: string; report: AnalystReport }>("/api/v1/investigations/" + id + "/questions", { method: "POST", body: JSON.stringify({ text }) }),
   retry: (id: string, provider: string, authorized = false) => request<{ id: string; provider: string; status: string }>("/api/v1/investigations/" + id + "/retry", { method: "POST", body: JSON.stringify({ provider, authorized }) }),
   review: (id: string, evidenceId: string, data: { status: string; identity_status: string; note: string; previous_review_id: number | null }) => request<Investigation>("/api/v1/investigations/" + id + "/evidence/" + evidenceId + "/reviews", { method: "POST", body: JSON.stringify(data) }),

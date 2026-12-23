@@ -13,15 +13,17 @@ from app.models.lab import LabProject
 from app.schemas.investigation import InvestigationCreate, Question, RetryRequest, EvidenceReviewCreate, LabLink
 from app.services import providers, ai_service, lab_service
 from app.services.domain_posture import compare_posture
-from app.services.investigation_service import detail, run_investigation, run_retry
+from app.services.investigation_service import detail, iso, run_investigation, run_retry
+from app.services.posture_priorities import exploitation_snapshot, linked_revision, requested_cves
 from app.services.privacy import redact
 from app.services.investigation_pdf import investigation_pdf
 
 router = APIRouter(prefix="/api/v1/investigations", tags=["investigations"])
 SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
 
-def owned(db, user, investigation_id):
-    inv = db.query(Investigation).filter(Investigation.id == investigation_id, Investigation.user_id == user.id).first()
+def owned(db, user, investigation_id, *, lock=False):
+    query = db.query(Investigation).filter(Investigation.id == investigation_id, Investigation.user_id == user.id)
+    inv = (query.with_for_update() if lock else query).first()
     if inv is None:
         raise HTTPException(404, "Investigação não encontrada")
     return inv
@@ -73,7 +75,8 @@ def create(data: InvestigationCreate, tasks: BackgroundTasks, db: Session = Depe
 @router.get("")
 def list_all(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     rows = db.query(Investigation).filter(Investigation.user_id == user.id).order_by(Investigation.created_at.desc()).limit(100).all()
-    return [{k: detail(row)[k] for k in ("id", "target", "domain", "kind", "status", "is_demo", "created_at")} for row in rows]
+    return [{**{k: getattr(row, k) for k in ("id", "target", "domain", "kind", "status", "is_demo")},
+             "created_at": iso(row.created_at)} for row in rows]
 
 @router.get("/{investigation_id}")
 def get_one(investigation_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
@@ -126,14 +129,46 @@ def linked_lab(investigation_id: str, db: Session = Depends(get_db), user: User 
 
 @router.post("/{investigation_id}/lab")
 def link_lab(investigation_id: str, data: LabLink, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    inv = owned(db, user, investigation_id)
+    inv = owned(db, user, investigation_id, lock=True)
     if not lab_service.enabled() or inv.is_demo or inv.kind != "domain":
         raise HTTPException(409, "A associação ao Security Lab está indisponível neste dossiê.")
     if data.project_id and db.query(LabProject.id).filter_by(id=data.project_id, user_id=user.id).first() is None:
         raise HTTPException(404, "Revisão de código não encontrada.")
-    inv.options = {**inv.options, "lab_project_id": data.project_id}
+    if inv.status in {"queued", "running"}:
+        raise HTTPException(409, "Aguarde pela conclusão da recolha antes de associar uma revisão.")
+    if inv.options.get("lab_project_id") != data.project_id:
+        inv.options = {k: v for k, v in inv.options.items() if k != "exploitation_context"} | {"lab_project_id": data.project_id}
     db.commit()
     return {"project_id": data.project_id}
+
+
+@router.post("/{investigation_id}/priorities/refresh")
+def refresh_priorities(investigation_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    inv = owned(db, user, investigation_id)
+    if inv.options.get("profile") != "posture" or inv.status in {"queued", "running"}:
+        raise HTTPException(409, "A atualização está disponível num dossiê concluído de uma aplicação.")
+    project, findings = linked_revision(inv)
+    cves = requested_cves(findings)
+    if not project or not cves:
+        raise HTTPException(409, "Associa uma revisão com resultados OSV que incluam um identificador CVE.")
+    project_id = project.id
+    saved = inv.options.get("exploitation_context")
+    db.rollback()
+    result = exploitation_snapshot(project_id, cves)
+    inv = owned(db, user, investigation_id, lock=True)
+    project, findings = linked_revision(inv)
+    if inv.status in {"queued", "running"} or not project or project.id != project_id or requested_cves(findings) != cves or inv.options.get("exploitation_context") != saved:
+        raise HTTPException(409, "O dossiê mudou durante a consulta. Atualize a página.")
+    # A temporary provider failure does not erase a saved source that was checked successfully.
+    if saved and saved.get("project_id") == project_id and saved.get("cves") == cves:
+        for source in result["sources"]:
+            previous = saved.get("matches", {}).get(source["source"])
+            if source["status"] not in {"success", "no_results"} and previous:
+                result["matches"][source["source"]] = previous
+                result.setdefault("retained", {})[source["source"]] = saved.get("retained", {}).get(source["source"], saved["checked_at"])
+    inv.options = {**inv.options, "exploitation_context": result}
+    db.commit()
+    return detail(inv)
 
 
 @router.post("/{investigation_id}/retry", status_code=202)
@@ -152,13 +187,15 @@ def retry(investigation_id: str, data: RetryRequest, tasks: BackgroundTasks, db:
     if active >= 2 or len(history) >= 6:
         raise HTTPException(429, "Limite de novas tentativas atingido. Aguarde antes de repetir.")
     previous_status, previous_finish = inv.status, inv.finished_at
-    options = dict(inv.options, retry_history=history + [stamp])
     db.rollback()
     # Compare-and-set rejects a second caller even if it read the same completed snapshot.
-    changed = db.execute(update(Investigation).where(Investigation.id == investigation_id, Investigation.user_id == user.id, Investigation.status == previous_status, Investigation.finished_at == previous_finish).values(status="queued", finished_at=None, options=options).execution_options(synchronize_session=False)).rowcount
+    changed = db.execute(update(Investigation).where(Investigation.id == investigation_id, Investigation.user_id == user.id, Investigation.status == previous_status, Investigation.finished_at == previous_finish).values(status="queued", finished_at=None).execution_options(synchronize_session=False)).rowcount
     if changed != 1:
         db.rollback()
         raise HTTPException(409, "A investigação mudou ou já está a ser repetida. Atualize o painel.")
+    # Merge with the latest saved link and enrichment once this transaction owns the row.
+    db.refresh(inv, attribute_names=["options"])
+    inv.options = {**inv.options, "retry_history": history + [stamp]}
     run = db.query(ProviderRun).filter(ProviderRun.investigation_id == investigation_id, ProviderRun.provider == data.provider).first()
     if run is None:
         run = ProviderRun(investigation_id=investigation_id, provider=data.provider, status="queued")
@@ -220,16 +257,16 @@ def ask(investigation_id: str, data: Question, db: Session = Depends(get_db), us
     require_available(user, "ai", session=db)
     db.rollback()
     try:
-        report, model = ai_service.generate(snapshot["evidence"], snapshot["target"], snapshot["runs"], data.text)
+        report, model = ai_service.generate_for_dossier(snapshot, data.text)
     except providers.SourceError as exc:
         raise HTTPException(503, exc.message) from exc
     except Exception as exc:
         raise HTTPException(502, "A IA não devolveu uma resposta válida; as evidências continuam disponíveis.") from exc
     current = detail(owned(db, user, investigation_id))
-    digest = ai_service.context_hash(snapshot["evidence"], snapshot["runs"])
-    if current["status"] in {"queued", "running"} or ai_service.context_hash(current["evidence"], current["runs"]) != digest:
+    digest = ai_service.dossier_hash(snapshot)
+    if current["status"] in {"queued", "running"} or ai_service.dossier_hash(current) != digest:
         raise HTTPException(409, "As fontes mudaram durante a resposta. A síntese não foi guardada; atualize o painel.")
-    db.add(AIReport(investigation_id=investigation_id, model=model, prompt_version=ai_service.PROMPT_VERSION, evidence_hash=digest, report=report))
+    db.add(AIReport(investigation_id=investigation_id, model=model, prompt_version=ai_service.dossier_prompt_version(snapshot), evidence_hash=digest, report=report))
     db.commit()
     return {"model": model, "report": report}
 

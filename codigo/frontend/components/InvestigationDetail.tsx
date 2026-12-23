@@ -3,7 +3,7 @@ import Link from "next/link";
 import dynamic from "next/dynamic";
 import { FormEvent, KeyboardEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { investigations, downloadInvestigation, Investigation, Evidence, Claim, Comparison, dateLabel, statusLabel, errorMessage } from "@/lib/investigations";
+import { investigations, downloadInvestigation, Investigation, Evidence, Claim, Comparison, DomainPriority, dateLabel, statusLabel, errorMessage } from "@/lib/investigations";
 import { providerNames } from "@/lib/evidence-view";
 import EvidenceCard from "./EvidenceCard";
 import EvidenceTimeline from "./EvidenceTimeline";
@@ -44,6 +44,7 @@ export default function InvestigationDetail({ id }: { id: string }) {
   const [view, setView] = useState<View>("overview");
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [pendingEvidence, setPendingEvidence] = useState("");
+  const [mapPriority, setMapPriority] = useState("");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -127,6 +128,14 @@ export default function InvestigationDetail({ id }: { id: string }) {
     } catch (e) { setError(errorMessage(e)); }
     finally { setBusy(false); setRefreshKey((key) => key + 1); }
   }
+  async function refreshPriorities() {
+    setBusy(true); setError("");
+    try {
+      const snapshot = await investigations.refreshPriorities(id);
+      setData(current => ({ ...snapshot, provider_availability: current?.provider_availability, domain_history: current?.domain_history }));
+    } catch (e) { setError(errorMessage(e)); }
+    finally { setBusy(false); }
+  }
   async function remove() {
     if (!window.confirm("Remover esta investigação e os seus resultados?")) return;
     setBusy(true);
@@ -153,6 +162,14 @@ export default function InvestigationDetail({ id }: { id: string }) {
   const technicalRun = data.runs.find(run => run.provider === "technical");
   const activeAlerts = findings.filter(finding => finding.severity !== "info");
   const changes = comparison?.changes ?? [];
+  const brief = data.brief;
+  const selectedPriority = brief?.priorities.find(priority => priority.priority === mapPriority);
+  const mapEntries = selectedPriority
+    ? data.evidence.filter(entry => selectedPriority.evidence_ids.includes(entry.id))
+    : signals;
+  const labLink = (priority: DomainPriority) => brief?.project && priority.finding_id
+    ? "/security-lab/" + brief.project.id + "#finding-" + priority.finding_id
+    : null;
   function reviewed(updated: Investigation) {
     setData(current => ({ ...updated, provider_availability: current?.provider_availability, domain_history: current?.domain_history }));
   }
@@ -185,15 +202,28 @@ export default function InvestigationDetail({ id }: { id: string }) {
               {running && <p role="status">A recolher resultados. O dossiê atualiza à medida que chegam.</p>}
               {technicalRun && !["success", "demo", "not_requested"].includes(technicalRun.status) && <p className="notice">{technicalRun.message}</p>}
               {!running && data.retryable_providers.includes("technical") && <button className="btn" type="button" disabled={busy} onClick={() => void retry("technical")}>Repetir análise técnica</button>}
-              {activeAlerts.slice(0, 3).map((finding, index) => (
+              {brief?.priorities.map(priority => (
+                <div className="technicalFinding" key={priority.priority}>
+                  <span className="wb-tag">{priority.priority}</span>
+                  <h3>{priority.title}</h3>
+                  <p>{priority.reason}</p>
+                  <p className="muted"><strong>Como confirmar a correção</strong> · {priority.validation}</p>
+                  <Citations ids={priority.evidence_ids} evidence={allEvidence} onEvidence={revealEvidence} />
+                  <div className="actions">
+                    <button type="button" className="linkButton" onClick={() => { setMapPriority(priority.priority); changeView("timeline"); }}>Seguir evidências no mapa →</button>
+                    {labLink(priority) && <Link className="sourceLink" href={labLink(priority)!}>Abrir achado no Lab →</Link>}
+                  </div>
+                </div>
+              ))}
+              {!brief && activeAlerts.slice(0, 3).map((finding, index) => (
                 <div className="technicalFinding" key={index}>
                   <span className={"badge " + finding.severity}>{severityNames[finding.severity] || finding.severity}</span>
                   <h3>{finding.title}</h3>
                   <p>{finding.recommendation}</p>
                 </div>
               ))}
-              {activeAlerts.length === 0 && !running && <p className="muted">{data.technical ? "As verificações técnicas guardadas não incluem alertas." : "O dossiê ainda não tem verificações técnicas disponíveis."}</p>}
-              <p>{signals.length ? `${signals.length} sinal(is) de exposição ou abuso a verificar nas fontes.` : "Sem sinais relevantes nas fontes consultadas."}</p>
+              {(brief ? brief.priorities.length === 0 : activeAlerts.length === 0) && !running && <p className="muted">Sem ações prioritárias sustentadas pelas evidências disponíveis.</p>}
+              <p>{signals.length ? `${signals.length} sinal(is) externo(s) relevante(s).` : consulted + partialSources > 0 ? "Sem sinais relevantes nas consultas efetuadas." : "A cobertura das fontes externas está por confirmar."}</p>
               <button type="button" className="btn" onClick={() => changeView("evidence")}>Ver Threat Intelligence</button>
             </section>
             {data.technical && (
@@ -211,7 +241,16 @@ export default function InvestigationDetail({ id }: { id: string }) {
                 </details>
               </section>
             )}
-            {data.kind === "domain" && !data.is_demo && <DomainLabPanel key={id} id={id} onEvidence={revealEvidence} />}
+            {data.kind === "domain" && !data.is_demo && <DomainLabPanel key={id} id={id} onEvidence={revealEvidence} onChanged={() => setRefreshKey(key => key + 1)} />}
+            {!!brief?.cve_count && <section className="card">
+              <h2>Exploração conhecida nas dependências</h2>
+              <p>{brief.cve_count} CVE(s) da revisão {brief.project?.revision}. A consulta usa os identificadores públicos das falhas.</p>
+              {brief.exploitation_checked_at && <p className="muted">Última consulta · {dateLabel(brief.exploitation_checked_at)}</p>}
+              <ul className="wb-readableList">{brief.exploitation.map(source => (
+                <li key={source.source}><strong>{providerNames[source.source] || source.source}</strong> · {statusLabel(source.status)}{brief.retained_sources.includes(source.source) ? " · Resultados anteriores preservados" : ""}<p className="muted">{source.message}</p></li>
+              ))}</ul>
+              <button type="button" className="btn" disabled={busy || running} onClick={() => void refreshPriorities()}>{busy ? "A consultar…" : "Consultar CISA KEV e FIRST EPSS"}</button>
+            </section>}
           </div>
         )}
 
@@ -220,7 +259,7 @@ export default function InvestigationDetail({ id }: { id: string }) {
             <section className="card">
               <h2>Threat Intelligence do domínio</h2>
               <p className="muted">{consulted} de {sourceRuns.length} fontes de ameaça consultadas{partialSources ? ` · ${partialSources} parcial(is)` : ""}.</p>
-              {!signals.length && <p>{running ? "A procurar sinais ligados ao domínio…" : "As fontes consultadas não devolveram sinais relevantes para mostrar. Consulta a cobertura para saber o que foi verificado."}</p>}
+              {!signals.length && <p>{running ? "A procurar sinais ligados ao domínio…" : consulted + partialSources > 0 ? "A pesquisa não devolveu sinais relevantes para mostrar. Verifica os estados das fontes em Cobertura." : "Ainda não há consultas de fontes com resultados ou cobertura confirmada."}</p>}
               <button className="linkButton" type="button" onClick={() => changeView("sources")}>Ver consultas e cobertura</button>
             </section>
             <div className="wb-evidenceList">
@@ -240,7 +279,14 @@ export default function InvestigationDetail({ id }: { id: string }) {
               </ol>
             </section>
             <EvidenceTimeline entries={signals} numberOf={numberOf} onEvidence={revealEvidence} />
-            {signals.length > 0 && <details className="wb-disclosure"><summary>Mapa de proveniência dos sinais</summary><EvidenceGraph target={data.domain} entries={signals} numberOf={numberOf} onEvidence={revealEvidence} /></details>}
+            {(signals.length > 0 || !!brief?.priorities.length) && <details className="wb-disclosure" open={!!selectedPriority}>
+              <summary>Mapa de proveniência dos sinais</summary>
+              {!!brief?.priorities.length && <label className="wb-selectLabel">Evidências da prioridade<select className="input" value={selectedPriority?.priority || ""} onChange={event => setMapPriority(event.target.value)}>
+                <option value="">Sinais públicos</option>{brief.priorities.map(priority => <option value={priority.priority} key={priority.priority}>{priority.priority} · {priority.title}</option>)}
+              </select></label>}
+              {selectedPriority && labLink(selectedPriority) && <Link className="sourceLink" href={labLink(selectedPriority)!}>Abrir achado no Lab →</Link>}
+              <EvidenceGraph target={data.domain} entries={mapEntries} numberOf={numberOf} onEvidence={revealEvidence} />
+            </details>}
           </div>
         )}
 
@@ -271,7 +317,7 @@ export default function InvestigationDetail({ id }: { id: string }) {
         {view === "ai" && (
           <section className="card aiSection">
             <h2>Síntese com IA</h2>
-            <p className="muted">A IA interpreta as medições e os sinais guardados nesta recolha.</p>
+            <p className="muted">{brief ? "A IA seleciona o tópico mais relevante. O WebSecAI fundamenta a resposta nas medições, sinais e prioridades guardadas." : "A IA interpreta as medições e os sinais guardados nesta recolha."}</p>
             {aiAvailability?.ready === false && (
               <div className="notice">
                 <strong>Pedidos de IA bloqueados</strong>
@@ -307,7 +353,7 @@ export default function InvestigationDetail({ id }: { id: string }) {
         {view === "sources" && (
           <section className="card">
             <h2>Cobertura das fontes de ameaça</h2>
-            <p>{consulted} de {sourceRuns.length} consultas completas{partialSources ? ` · ${partialSources} parcial(is)` : ""}. Uma consulta sem correspondências também pode estar completa.</p>
+            <p>{consulted} de {sourceRuns.length} consultas completas{partialSources ? ` · ${partialSources} parcial(is)` : ""} · {signals.length} sinal(is) relevante(s). Uma consulta sem correspondências também pode estar completa.</p>
             {sourceRuns.length === 0 && <p className="muted">Ainda não há consultas registadas para este domínio.</p>}
             <div className="runList">
               {sourceRuns.map(run => (

@@ -101,7 +101,13 @@ def hibp_catalog(target):
             if not isinstance(row, dict) or str(row.get('Domain', '')).lower().rstrip('.') != domain:
                 continue
             # Publication/added-to-catalogue dates are NOT inferred as incident dates.
-            entry = p.item('public_breach_metadata', 'Fuga catalogada: ' + str(row.get('Title', row.get('Name', 'Registo'))), 'Metadados públicos HIBP do website indicado na fonte. Não identifica contas deste domínio nem demonstra intrusão atual.', 'https://haveibeenpwned.com/', 'reported', scope='public_website_metadata', identity_status='candidate', relevance='candidate_match', catalogue_added_at=p.publication_date(row.get('AddedDate')), verified=bool(row.get('IsVerified')), fabricated=bool(row.get('IsFabricated')), breach_name=str(row.get('Name', ''))[:150], breach_domain=domain, data_classes=[str(item)[:100] for item in row.get('DataClasses', [])[:30]] if isinstance(row.get('DataClasses'), list) else [], catalogue_modified_at=p.publication_date(row.get('ModifiedDate')))
+            name = str(row.get('Name', ''))[:150]
+            link = 'https://haveibeenpwned.com/Breach/' + name if re.fullmatch(r'[A-Za-z0-9_-]{1,150}', name) else 'https://haveibeenpwned.com/'
+            classes = [str(item)[:100] for item in row.get('DataClasses', [])[:15] if isinstance(item, str)] if isinstance(row.get('DataClasses'), list) else []
+            description = 'Metadados públicos HIBP do website indicado na fonte. Não identifica contas deste domínio nem demonstra intrusão atual.'
+            if classes:
+                description += ' Tipos de dados documentados pela fonte: ' + ', '.join(classes[:8]) + '.'
+            entry = p.item('public_breach_metadata', 'Fuga catalogada: ' + str(row.get('Title', name or 'Registo')), description, link, 'reported', scope='public_website_metadata', identity_status='candidate', relevance='candidate_match', catalogue_added_at=p.publication_date(row.get('AddedDate')), verified=row.get('IsVerified') is True, fabricated=row.get('IsFabricated') is True, breach_name=name, breach_domain=domain, data_classes=classes, catalogue_modified_at=p.publication_date(row.get('ModifiedDate')))
             entry['event_at'] = p.publication_date(row.get('BreachDate'))
             evidence.append(entry)
         return p.Result('success' if evidence else 'no_results', 'Consulta de metadados públicos HIBP concluída. Não foi usado /breachedDomain nem pesquisado qualquer email.', evidence)

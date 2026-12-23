@@ -6,6 +6,11 @@ from app.services.lab_input import safe_path, scrub
 
 SEVERITIES={"ERROR":"high","WARNING":"medium","INFO":"info","error":"high","warning":"medium","note":"info","HIGH":"high","CRITICAL":"high","MODERATE":"medium","MEDIUM":"medium","LOW":"low"}
 
+def cve_id(value):
+    if isinstance(value, str) and re.fullmatch(r"CVE-[0-9]{4}-[0-9]{4,12}", value, re.I):
+        return value.upper()
+
+
 def normalize(tool,raw,files):
     try: report=json.loads(raw)
     except (ValueError,RecursionError): raise ValueError("Relatório JSON inválido.") from None
@@ -19,7 +24,9 @@ def normalize(tool,raw,files):
         if not isinstance(end,int) or end<line or end>paths[path]['lines']:raise ValueError("Intervalo de linhas inválido.")
         rule=scrub(str(rule))[:120]
         digest=hashlib.sha256(f'{tool}:{rule}:{path}:{line}:{end}'.encode()).hexdigest()
-        if any(f['id']==digest for f in findings):return
+        existing = next((f for f in findings if f['id'] == digest), None)
+        if existing is not None:
+            return existing
         if len(findings)>=200:raise ValueError("Mais de 200 achados; divida o relatório.")
         findings.append({'id':digest,'origin':'scanner_import','tool':tool,'rule':rule,'path':path,'line':line,'end_line':end,'line_known':line_known,
                          'title':scrub(str(title))[:150],'description':scrub(str(description))[:1600],
@@ -27,6 +34,7 @@ def normalize(tool,raw,files):
                          'confidence':'medium','recommendation':scrub(recommendation)[:1000],'regression_test':'Confirmar a correção com um teste dedicado e repetir o motor.',
                          'snippet':'[Conteúdo omitido: potencial segredo]' if tool=='gitleaks' else '\n'.join(paths[path]['content'].splitlines()[line-1:min(end,line+4)]),
                          'related_paths':[]})
+        return findings[-1]
     try:
         if isinstance(report,dict) and report.get('version')=='2.1.0' and 'runs' in report:
             if not isinstance(report['runs'],list) or len(report['runs'])>10:raise ValueError()
@@ -57,9 +65,19 @@ def normalize(tool,raw,files):
             if not isinstance(report,dict) or not isinstance(report.get('results'),list):raise ValueError()
             for source in report['results']:
                 for package in source['packages']:
-                    name=package.get('package',{}).get('name','Dependência')
+                    metadata = package.get('package', {})
+                    name = scrub(str(metadata.get('name', 'Dependência')))[:100]
+                    version = str(metadata.get('version', ''))
+                    version = version if re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.+:~_-]{0,79}", version) else ""
                     for vuln in package.get('vulnerabilities',[]):
-                        add(vuln['id'],source['source']['path'],1,1,str(name)+' · '+vuln['id'],vuln.get('summary','Versão de dependência associada a um aviso OSV. Não prova exploração ou alcançabilidade.'),'medium','Rever aviso e versão corrigida; atualizar o lockfile e testar compatibilidade.',False)
+                        # A lockfile can contain more than one version of the same package.
+                        finding = add(vuln['id'],source['source']['path'],1,1,name+' · '+vuln['id'],vuln.get('summary','Versão de dependência associada a um aviso OSV. Não prova exploração ou alcançabilidade.'),'medium','Rever aviso e versão corrigida; atualizar o lockfile e testar compatibilidade.',False)
+                        aliases = vuln.get('aliases', [])
+                        ids = [vuln['id'], *(aliases[:20] if isinstance(aliases, list) else [])]
+                        finding['cves'] = sorted({cve for item in ids if (cve := cve_id(item))})[:8]
+                        dependency = finding.setdefault("dependency", {"name": name, "version": version})
+                        if dependency != {"name": name, "version": version}:
+                            finding["dependency"] = {}
         else:raise ValueError()
     except (KeyError,IndexError,TypeError,AttributeError,RecursionError):
         raise ValueError("Estrutura do relatório incompatível ou incompleta.") from None

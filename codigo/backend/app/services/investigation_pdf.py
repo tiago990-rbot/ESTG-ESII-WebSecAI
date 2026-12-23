@@ -79,6 +79,8 @@ def investigation_pdf(snapshot: dict, exported_at=None) -> bytes:
     latest = reports[-1] if reports else None
     current = latest if latest and latest.get("is_current", False) else None
     analysis = current["report"].get("intelligence") if current else None
+    brief = snapshot.get("brief")
+    domain_priorities = brief["priorities"] if brief is not None else []
     technical = snapshot.get("technical")
     technical_run = next((run for run in snapshot.get("runs", []) if run["provider"] == "technical"), None)
     technical_retained = bool(technical and technical_run and technical_run["status"] not in {"success", "demo"})
@@ -160,17 +162,41 @@ def investigation_pdf(snapshot: dict, exported_at=None) -> bytes:
         score += " (anterior)"
     target_count = sum(entry.get("category") != "kev_general" for entry in entries)
     general_count = len(entries) - target_count
-    rows = [[str(target_count) + " referências do dossiê + " + str(general_count) + " de contexto global", score, "Atual" if current else "Anterior" if latest else "Indisponível"]]
+    counts = str(target_count) + " referências do dossiê"
+    if brief is None:
+        counts += " + " + str(general_count) + " de contexto global"
+    ai_status = "Atual" if current else "Anterior" if latest else "Por pedir" if ai_run and ai_run["status"] == "not_requested" else "Indisponível"
+    rows = [[counts, score, ai_status]]
     table(["EVIDÊNCIAS", "POSTURA TÉCNICA", "SÍNTESE"], rows, [content_width / 3] * 3)
-    add("Referências atuais por dimensão: " + str(sum(entry.get("provider") == "technical" for entry in entries)) + " técnicas; " + str(sum(entry.get("provider") in {"osint", "hibp_catalog"} for entry in entries)) + " de pesquisa pública; " + str(sum(entry.get("category") == "kev_general" for entry in entries)) + " de contexto global KEV. São referências, não contagens de incidentes.", "small")
-    add("Resumo executivo", "h2")
-    if current:
+    if brief is not None:
+        measurements = sum(entry["provider"] == "technical" for entry in entries)
+        lab_references = sum(entry["category"] == "lab_vulnerability_context" for entry in entries)
+        signals = len(snapshot.get("threat_evidence_ids", []))
+        add(f"{measurements} medições técnicas · {signals} sinais externos relevantes · {lab_references} referências do Lab e catálogos de CVE", "small")
+    else:
+        add("Referências atuais por dimensão: " + str(sum(entry.get("provider") == "technical" for entry in entries)) + " técnicas; " + str(sum(entry.get("provider") in {"osint", "hibp_catalog"} for entry in entries)) + " de pesquisa pública; " + str(general_count) + " de contexto global KEV. São referências, não contagens de incidentes.", "small")
+    if brief is not None:
+        add("Prioridades da aplicação", "h2")
+        if brief.get("project"):
+            add("Security Lab · revisão " + brief["project"]["revision"], "small")
+        for priority in domain_priorities:
+            add(priority["priority"] + " · " + priority["title"][:125], "h3")
+            refs(priority["evidence_ids"])
+        if not domain_priorities:
+            add("Sem ações prioritárias sustentadas pelas evidências disponíveis.")
+        add("Consulte a secção 03 para ver o motivo e como confirmar cada correção.", "small")
+    elif current:
+        add("Resumo executivo", "h2")
         add(current["report"]["summary"])
     else:
+        add("Resumo executivo", "h2")
         add("Não existe uma análise IA atual para esta recolha. Este documento organiza os resultados disponíveis, a cobertura e os pontos por esclarecer. Não apresenta uma conclusão automática de segurança ou de intrusão.")
         add(ai_reason, "small")
     add("Âmbito e decisão", "h2")
-    add(("A investigação reúne verificações técnicas e pesquisa de Threat Intelligence." if technical else "A investigação contém pesquisa e indicadores disponíveis, sem avaliação técnica do website.") + " Configuração, reputação e incidentes reportados são dimensões distintas. A análise não estabelece, por si só, causa, autoria ou compromisso atual.")
+    if brief is not None:
+        add("O relatório usa os resultados disponíveis da análise técnica, dos sinais externos e da revisão de código associada. Confirme qual é a revisão publicada antes de aplicar as recomendações ao serviço online.")
+    else:
+        add(("A investigação reúne verificações técnicas e pesquisa de Threat Intelligence." if technical else "A investigação contém pesquisa e indicadores disponíveis, sem avaliação técnica do website.") + " Configuração, reputação e incidentes reportados são dimensões distintas. A análise não estabelece, por si só, causa, autoria ou compromisso atual.")
     add("Leitura do documento", "small")
     add("01 Conclusões e correlações  /  02 Perguntas essenciais  /  03 Prioridades  /  04 Contexto técnico  /  05 Cobertura e limites  /  06 Cronologia  /  07 Mapa de relações  /  08 Evidências e datas", "small")
     if latest and not current:
@@ -178,6 +204,11 @@ def investigation_pdf(snapshot: dict, exported_at=None) -> bytes:
 
     section("01", "Conclusões e correlações", new_page=True)
     note("A confiança é qualitativa e expressa os limites da interpretação. Não é uma probabilidade calculada. Referências válidas permitem rastrear o texto; não garantem, por si só, a veracidade de uma alegação.")
+    if current and brief is not None:
+        add("Síntese assistida por IA", "h2")
+        add(current["report"]["summary"])
+    elif brief is not None:
+        add(ai_reason, "small")
     if analysis:
         add("Conclusões fundamentadas", "h2")
         for item in analysis["conclusions"]:
@@ -222,8 +253,18 @@ def investigation_pdf(snapshot: dict, exported_at=None) -> bytes:
 
     priorities_start = len(story)
     section("03", "Prioridades e próximos passos")
-    add("Prioridades de acompanhamento e correção, proporcionais às evidências. P1: tratar primeiro; P2: curto prazo; P3: planeamento. Não medem a probabilidade de ataque.")
-    if analysis:
+    add("P1, P2 e P3 indicam a ordem sugerida para verificar os sinais e corrigir os problemas.", "small")
+    if brief is not None:
+        if brief.get("project"):
+            add("Revisão analisada no Security Lab · " + brief["project"]["revision"], "small")
+        for priority in domain_priorities:
+            add(priority["priority"] + " · " + priority["title"], "h2")
+            add(priority["reason"])
+            add("Como confirmar a correção · " + priority["validation"], "small")
+            refs(priority["evidence_ids"])
+        if not domain_priorities:
+            add("Sem ações prioritárias sustentadas pelas evidências disponíveis.")
+    elif analysis:
         for position, item in enumerate(sorted(analysis["actions"], key=lambda action: action["priority"])):
             start = priorities_start if position == 0 else len(story)
             add(item["priority"] + " / " + item["action"], "h2")

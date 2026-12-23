@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { dateLabel, errorMessage, investigations, LinkedLab } from "@/lib/investigations";
 import { lab, LabListItem } from "@/lib/lab";
 
-export default function DomainLabPanel({ id, onEvidence }: { id: string; onEvidence: (id: string) => void }) {
+export default function DomainLabPanel({ id, onEvidence, onChanged }: { id: string; onEvidence: (id: string) => void; onChanged: () => void }) {
   const [linked, setLinked] = useState<LinkedLab | null>(null);
   const [choices, setChoices] = useState<LabListItem[] | null>(null);
   const [selection, setSelection] = useState("");
@@ -34,6 +34,7 @@ export default function DomainLabPanel({ id, onEvidence }: { id: string; onEvide
     setBusy(true);
     try {
       await investigations.linkLab(id, selection || null);
+      onChanged();
       setLinked(await investigations.linkedLab(id));
       setChoices(null);
     } catch (reason) { setError(errorMessage(reason)); }
