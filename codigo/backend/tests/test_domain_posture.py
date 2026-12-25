@@ -114,6 +114,15 @@ def test_integrated_priorities_saved_and_owner_scoped(client, accounts, monkeypa
     calls = []
 
     def fixtures(method, url, **kwargs):
+        assert method == "GET"
+        if url == "https://cert.europa.eu/publications/security-advisories-rss":
+            assert kwargs["raw"] is True
+            calls.append(url)
+            return b"""<rss><channel><title>Fixture</title>
+              <item><title>Advisory fixture</title><link>https://cert.europa.eu/publications/security-advisories/2026-001/</link>
+              <description>Advisory for CVE-2024-0001</description><pubDate>Tue, 15 Dec 2026 10:00:00 CET</pubDate></item>
+              <item><title>External fixture</title><link>https://unrelated.example/publications/security-advisories/2026-002/</link>
+              <description>CVE-2024-0001</description></item></channel></rss>"""
         assert method == "GET" and url == "https://api.first.org/data/v1/epss"
         assert kwargs["params"] == {"cve": "CVE-2024-0001"}
         calls.append(url)
@@ -135,11 +144,14 @@ def test_integrated_priorities_saved_and_owner_scoped(client, accounts, monkeypa
     assert summary["title"].startswith("Priorizar a atualização")
     assert "1.2.3" in summary["reason"] and "42,00%" in summary["reason"]
     assert "CVE-2024-9999" not in result.text
-    assert {e["provider"] for e in enriched["evidence"]} == {"lab", "kev", "epss"}
+    assert {e["provider"] for e in enriched["evidence"]} == {"lab", "kev", "epss", "cert_eu"}
+    advisory = next(e for e in enriched["evidence"] if e["provider"] == "cert_eu")
+    assert advisory["source_url"] == "https://cert.europa.eu/publications/security-advisories/2026-001/"
+    assert advisory["published_at"] == "2026-12-15T09:00:00+00:00" and advisory["event_at"] is None
     assert not enriched["threat_evidence_ids"]
     pdf = client.get(path + "/report", headers=headers)
     assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
-    assert len(calls) == 1
+    assert len(calls) == 2
 
     monkeypatch.setenv("GROQ_API_KEY", "fake")
     monkeypatch.setattr(ai_service, "request_groq", lambda payload: {
@@ -168,3 +180,55 @@ def test_integrated_priorities_saved_and_owner_scoped(client, accounts, monkeypa
     assert not updated["reports"][-1]["is_current"]
     assert updated["brief"]["priorities"] == []
     assert client.post(refresh, headers=headers).status_code == 409
+
+
+def test_history_and_reputation_in_posture_are_bounded(client, accounts, monkeypatch):
+    monkeypatch.setenv("URLSCAN_API_KEY", "fake")
+    monkeypatch.setenv("URLSCAN_DAILY_LIMIT", "10")
+    monkeypatch.setenv("GOOGLE_SAFE_BROWSING_API_KEY", "fake")
+    monkeypatch.setenv("GOOGLE_SAFE_BROWSING_DAILY_LIMIT", "10")
+    monkeypatch.setattr(providers, "reserve", lambda *args, **kwargs: None)
+    google_calls = []
+
+    def fixture(method, url, **kwargs):
+        assert method == "GET"
+        if url == "https://urlscan.io/api/v1/search":
+            assert "task.visibility:public" in kwargs["params"]["q"]
+            return {"results": [{
+                "_id": "83a568f1-7590-4d02-a147-6363ff72b707",
+                "page": {"domain": "example.com"},
+                "task": {"visibility": "public", "time": "2026-12-03T11:00:00Z"},
+            }]}
+        assert url == "https://safebrowsing.googleapis.com/v5/urls:search"
+        google_calls.append(kwargs)
+        return {
+            "threats": [
+                {"url": "https://example.com/", "threatTypes": ["MALWARE", "SOCIAL_ENGINEERING"]},
+                {"url": "https://another.example/", "threatTypes": ["UNWANTED_SOFTWARE"]},
+            ],
+            "cacheDuration": "120.5s",
+        }
+
+    def cache_fixture(name, query, call, ttl=3600):
+        result = call()
+        if name == "google_safe_browsing":
+            assert result.cache_seconds == 120.5
+        return result
+
+    monkeypatch.setattr(providers, "json_request", fixture)
+    monkeypatch.setattr(passive_sources, "cached", cache_fixture)
+    headers = accounts[0]
+    path = create_dossier(client, headers)
+    saved = client.get(path, headers=headers).json()
+    assert {entry["provider"] for entry in saved["evidence"]} == {"urlscan"}
+    assert not google_calls
+    assert saved["evidence"][0]["meta"]["scan_at"] == "2026-12-03T11:00:00+00:00"
+    assert saved["evidence"][0]["event_at"] is None and not saved["threat_evidence_ids"]
+    response = client.post("/api/v1/investigations", headers=headers, json={
+        "target": "https://example.com/private?token=sample", "profile": "posture", "google_reputation": True,
+    })
+    dossier = client.get("/api/v1/investigations/" + response.json()["id"], headers=headers).json()
+    assert google_calls[0]["params"] == {"urls": "https://example.com/", "alt": "json"}
+    observation = next(entry for entry in dossier["evidence"] if entry["provider"] == "google_safe_browsing")
+    assert "malware" in observation["description"] and "software indesejado" not in observation["description"]
+    assert not dossier["threat_evidence_ids"] and not dossier["brief"]["priorities"]

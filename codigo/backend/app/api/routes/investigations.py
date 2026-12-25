@@ -55,7 +55,9 @@ def create(data: InvestigationCreate, tasks: BackgroundTasks, db: Session = Depe
     if data.profile == "posture":
         configured = {row["id"] for row in providers.configuration() if row["configured"]}
         verified = {host.strip().lower() for host in value("HIBP_VERIFIED_DOMAINS").split(",")}
-        choices = {"hibp_catalog"}
+        choices = {"hibp_catalog", "urlscan"}
+        if data.google_reputation:
+            choices.add("google_safe_browsing")
         if domain in verified and data.authorized:
             choices.add("exposure")
         previous_options = db.query(Investigation.options).filter_by(

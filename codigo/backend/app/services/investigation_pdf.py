@@ -19,6 +19,7 @@ PALE = colors.HexColor("#eff6f5")
 LINE = colors.HexColor("#d7e2e5")
 AMBER = colors.HexColor("#805822")
 PROVIDERS = {"osint": "Pesquisa pública", "technical": "Verificações técnicas", "urlhaus": "URLhaus", "phishtank": "PhishTank", "kev": "CISA KEV", "exposure": "Exposição de dados", "ai": "Síntese IA", "message": "Regras da mensagem", "hibp_catalog": "HIBP — metadados públicos", "urlscan": "urlscan — pesquisa passiva"}
+PROVIDERS.update(cert_eu="CERT-EU", epss="FIRST EPSS", lab="Security Lab", google_safe_browsing="Google Safe Browsing")
 STATUS = {"completed": "Concluída", "partial": "Parcial", "running": "Em curso", "queued": "Em fila", "interrupted": "Interrompida", "error": "Erro", "success": "Consultada", "no_results": "Sem correspondências", "demo": "Demonstração", "not_configured": "Sem acesso", "not_requested": "Não solicitada", "rate_limited": "Quota atingida", "access_denied": "Acesso recusado", "stale": "Síntese desatualizada", "unverified": "Por verificar", "allegation": "Alegação", "reported": "Reportado pela fonte", "known_exploited": "Exploração conhecida"}
 
 def date_label(value):
@@ -358,6 +359,16 @@ def investigation_pdf(snapshot: dict, exported_at=None) -> bytes:
         note("Sem evidências atuais para representar. Não foram inventados eventos ou datas; resultados anteriores, quando existem, permanecem no anexo.")
     if previous:
         add(str(len(previous)) + " evidência(s) anterior(es) fora desta cronologia; consultar o anexo.", "small")
+    captures = sorted(
+        (entry for entry in related if entry["provider"] == "urlscan" and entry.get("meta", {}).get("scan_at")),
+        key=lambda entry: entry["meta"]["scan_at"], reverse=True,
+    )
+    if captures:
+        add("Observações públicas anteriores", "h2")
+        table(["OBSERVAÇÃO", "DATA ORIGINAL"], [
+            ["E" + str(index[entry["id"]]) + " · " + entry["title"], date_label(entry["meta"]["scan_at"])]
+            for entry in captures[:10]
+        ], [content_width * .65, content_width * .35])
 
     related = [entry for entry in entries if entry.get("category") != "kev_general"]
     visual = graph_data(related)
@@ -398,6 +409,8 @@ def investigation_pdf(snapshot: dict, exported_at=None) -> bytes:
         meta = entry.get("meta", {})
         if meta.get("provider_queried_at"):
             add("Consulta original ao fornecedor: " + date_label(meta["provider_queried_at"]) + ". O resultado pode ter sido reutilizado da cache.", "small")
+        if entry["provider"] == "urlscan" and meta.get("scan_at"):
+            add("Data da observação pública: " + date_label(meta["scan_at"]), "small")
         if meta.get("not_returned_in_latest_success"):
             note("RECOLHA ANTERIOR: não devolvida na última consulta concluída; não integra os resultados atuais nem prova desaparecimento da ameaça.")
         elif meta.get("retained_from_earlier_attempt"):

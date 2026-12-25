@@ -1,6 +1,6 @@
 import type { Evidence } from "./investigations";
 
-export const providerNames: Record<string, string> = { lab: "Security Lab", epss: "FIRST EPSS", hibp_catalog: "HIBP — metadados públicos", urlscan: "urlscan — pesquisa passiva",
+export const providerNames: Record<string, string> = { lab: "Security Lab", epss: "FIRST EPSS", cert_eu: "CERT-EU", google_safe_browsing: "Google Safe Browsing", hibp_catalog: "HIBP — metadados públicos", urlscan: "urlscan.io",
   osint: "Pesquisa pública", ai: "Síntese IA", technical: "Verificações técnicas",
   urlhaus: "URLhaus", phishtank: "PhishTank", kev: "CISA KEV", exposure: "Exposição de dados", message: "Regras da mensagem",
 };
@@ -8,6 +8,7 @@ export const categoryNames: Record<string, string> = {
   incident_report: "Relato de incidente", public_reference: "Referência pública", exposure: "Exposição",
   kev_general: "Alerta geral KEV", kev_candidate: "Candidato KEV", message_signal: "Sinal da mensagem",
   malware: "Indicador de malware", phishing: "Indicador de phishing",
+  passive_scan: "Observação pública anterior", reputation_observation: "Reputação na data da consulta",
   technical_posture: "Postura de configuração", technical: "Verificação técnica",
 };
 export const relationNames = {
@@ -33,8 +34,19 @@ export function filterEvidence(entries: Evidence[], filters: EvidenceFilters) {
     (filters.relation === "all" || relationOf(entry) === filters.relation) &&
     (!query || normalize([entry.title, entry.description, entry.source_url, entry.provider, providerNames[entry.provider] || "", categoryNames[entry.category] || entry.category].join(" ")).includes(query)));
 }
-export type TimelineField = "published_at" | "event_at" | "observed_at";
-export const timelineNames: Record<TimelineField, string> = { published_at: "Publicação", event_at: "Incidente", observed_at: "Consulta" };
+export type TimelineField = "published_at" | "event_at" | "observed_at" | "scan_at";
+export const timelineNames: Record<TimelineField, string> = { published_at: "Publicação", event_at: "Incidente", observed_at: "Consulta", scan_at: "Observação pública" };
+
+export function evidenceDate(entry: Evidence, field: TimelineField) {
+  if (field === "scan_at") return typeof entry.meta.scan_at === "string" ? entry.meta.scan_at : null;
+  if (field === "observed_at" && entry.provider === "google_safe_browsing" && typeof entry.meta.provider_queried_at === "string") return entry.meta.provider_queried_at;
+  return entry[field];
+}
+
+export function isExternalObservation(entry: Evidence) {
+  return (entry.provider === "urlscan" && entry.category === "passive_scan") ||
+    (entry.provider === "google_safe_browsing" && entry.category === "reputation_observation");
+}
 
 export function dateTimestamp(value: string | null): number | null {
   if (!value || !/^\d{4}-\d{2}-\d{2}(?:$|T)/.test(value)) return null;
@@ -48,7 +60,7 @@ export function timelineEvidence(entries: Evidence[], field: TimelineField) {
   const dated: { entry: Evidence; timestamp: number }[] = [];
   const undated: Evidence[] = [];
   for (const entry of entries) {
-    const timestamp = dateTimestamp(entry[field]);
+    const timestamp = dateTimestamp(evidenceDate(entry, field));
     if (timestamp === null) undated.push(entry);
     else dated.push({ entry, timestamp });
   }

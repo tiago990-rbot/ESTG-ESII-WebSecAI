@@ -3,7 +3,7 @@
 
 def target_evidence(evidence):
     return [entry for entry in evidence
-            if entry.get("category") not in {"kev_general", "kev_candidate"}
+            if entry.get("category") not in {"kev_general", "kev_candidate", "passive_scan", "reputation_observation"}
             and entry.get("meta", {}).get("relevance") != "needs_review"
             and entry.get("meta", {}).get("matched_by") != "organization_name"
             and not (entry.get("review", {}).get("is_current") and (entry["review"]["status"] == "contested" or entry["review"]["identity_status"] == "does_not_match"))]

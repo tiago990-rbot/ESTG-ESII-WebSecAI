@@ -5,7 +5,7 @@ from sqlalchemy.orm import object_session
 
 from app.core.config import number
 from app.models.lab import LabProject
-from app.services import lab_service, passive_sources, providers
+from app.services import lab_service, passive_sources, providers, public_advisories
 from app.services.intelligence import uncertain
 from app.services.lab_input import scrub
 from app.services.lab_scanners import cve_id
@@ -87,8 +87,8 @@ def lookup_kev(cves):
 
 
 def exploitation_snapshot(project_id, cves):
-    sources, matches = [], {"kev": {}, "epss": {}}
-    for name, lookup in (("kev", lookup_kev), ("epss", lookup_epss)):
+    sources, matches = [], {}
+    for name, lookup in (("kev", lookup_kev), ("epss", lookup_epss), ("cert_eu", public_advisories.lookup)):
         result = providers.guarded(lookup, cves)
         sources.append({"source": name, "status": result.status, "message": result.message})
         matches[name] = {entry["meta"]["cve"]: entry["meta"] for entry in result.evidence}
@@ -106,6 +106,7 @@ def lab_brief(inv, evidence, runs):
     matches = context.get("matches", {})
     kev = matches.get("kev", {})
     epss = matches.get("epss", {})
+    advisories = matches.get("cert_eu", {})
     retained = context.get("retained", {})
     additional, actions = [], []
 
@@ -154,6 +155,18 @@ def lab_brief(inv, evidence, runs):
                 additional.append(lab_evidence(epss_ref, "epss", f'FIRST EPSS · {scored["cve"]}',
                                               f"Probabilidade estimada de exploração nos próximos 30 dias: {score}. Data do score: {scored['date']}.",
                                               retained.get("epss", context["checked_at"]), EPSS_URL))
+            advisory = next((advisories[cve] for cve in related if cve in advisories), None)
+            if advisory:
+                advisory_ref = ref + "-cert-eu"
+                refs.append(advisory_ref)
+                description += f' O CERT-EU publicou um aviso sobre {advisory["cve"]}.'
+                if "cert_eu" in retained:
+                    description += " O aviso foi conservado de uma consulta anterior."
+                additional.append(lab_evidence(
+                    advisory_ref, "cert_eu", "Aviso CERT-EU · " + advisory["cve"],
+                    "Consultar as versões afetadas e a mitigação no aviso oficial.",
+                    retained.get("cert_eu", context["checked_at"]), advisory["url"], published=advisory["date"],
+                ))
             description += " Confirma que a revisão corresponde à aplicação publicada."
             add_action((0 if found else 2, -(scored["score"] if scored else 0), title),
                        ("Priorizar a atualização de " if found else "Rever a dependência ") + title,
@@ -199,10 +212,10 @@ def lab_brief(inv, evidence, runs):
     }, lab_evidence_subset
 
 
-def lab_evidence(identifier, provider, title, description, observed, url="", confirmation="reported"):
+def lab_evidence(identifier, provider, title, description, observed, url="", confirmation="reported", published=None):
     return {
         "id": identifier, "provider": provider, "category": "lab_vulnerability_context",
         "title": title, "description": description, "source_url": url, "confirmation": confirmation,
-        "published_at": None, "event_at": None, "observed_at": observed,
+        "published_at": published, "event_at": None, "observed_at": observed,
         "meta": {"scope": "linked_lab_revision", "relevance": "product_candidate_version_unconfirmed"},
     }

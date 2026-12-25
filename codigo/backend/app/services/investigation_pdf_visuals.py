@@ -13,6 +13,7 @@ PALE = colors.HexColor("#eff6f5")
 LINE = colors.HexColor("#d7e2e5")
 AMBER = colors.HexColor("#805822")
 PROVIDERS = {"osint": "Pesquisa pública", "technical": "Verificações técnicas", "urlhaus": "URLhaus", "phishtank": "PhishTank", "kev": "CISA KEV", "exposure": "Exposição de dados", "ai": "Síntese IA", "message": "Regras da mensagem"}
+PROVIDERS.update(cert_eu="CERT-EU", epss="FIRST EPSS", lab="Security Lab", urlscan="urlscan.io", google_safe_browsing="Google Safe Browsing")
 DATE_FIELDS = (("published_at", "Publicação"), ("event_at", "Incidente"), ("observed_at", "Consulta"))
 
 

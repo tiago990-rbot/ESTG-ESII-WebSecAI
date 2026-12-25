@@ -1,5 +1,5 @@
 """Explicit source intent; legacy snapshots keep their original scope."""
-OPTIONAL_SOURCES = frozenset({"phishtank", "exposure", "hibp_catalog", "urlscan"})
+OPTIONAL_SOURCES = frozenset({"phishtank", "exposure", "hibp_catalog", "urlscan", "google_safe_browsing"})
 def selected_optional(options):
     if "optional_sources" not in options:
         return {"phishtank", "exposure"}

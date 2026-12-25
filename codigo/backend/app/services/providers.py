@@ -22,16 +22,17 @@ class Result:
     status: str
     message: str
     evidence: list[dict] = field(default_factory=list)
+    cache_seconds: float | None = None
 
 class SourceError(Exception):
     def __init__(self, status="error", message="A fonte não respondeu corretamente.", diagnostics=None):
         self.status, self.message = status, message
         self.diagnostics = diagnostics or {}
 
-def json_request(method: str, url: str, **kwargs):
+def json_request(method: str, url: str, *, raw=False, **kwargs):
     # All caller URLs are fixed provider endpoints, never user-selected hosts.
     from app.services import quotas
-    provider = {"api.groq.com":"groq", "api.tavily.com":"tavily", "urlhaus-api.abuse.ch":"urlhaus", "checkurl.phishtank.com":"phishtank", "haveibeenpwned.com":"hibp_catalog", "urlscan.io":"urlscan", "api.first.org":"epss"}.get(urlsplit(url).hostname)
+    provider = {"api.groq.com":"groq", "api.tavily.com":"tavily", "urlhaus-api.abuse.ch":"urlhaus", "checkurl.phishtank.com":"phishtank", "haveibeenpwned.com":"hibp_catalog", "urlscan.io":"urlscan", "api.first.org":"epss", "cert.europa.eu":"cert_eu", "safebrowsing.googleapis.com":"google_safe_browsing"}.get(urlsplit(url).hostname)
     scope = kwargs.get("json", {}).get("model", "account") if provider == "groq" else "account"
     if provider == "hibp_catalog" and '/breachedDomain/' in url:provider='exposure'
     if provider:
@@ -104,7 +105,7 @@ def json_request(method: str, url: str, **kwargs):
                 body.extend(chunk)
                 if len(body) > 6_000_000:
                     raise SourceError("error", "Resposta da fonte excedeu o limite de tamanho.")
-            return json.loads(body)
+            return bytes(body) if raw else json.loads(body)
 
 def reserve(provider: str, limit: int, daily=False, minute=False):
     from app.services.quotas import reserve as reserve_quota
@@ -357,6 +358,8 @@ def configuration():
         {"id": "osint", "name": "Pesquisa pública", "configured": bool(value("TAVILY_API_KEY")), "purpose": "Notícias, fóruns e relatórios via Tavily"},
         {"id": "kev", "name": "CISA KEV", "configured": True, "purpose": "Exploração conhecida para CVEs da revisão do Lab"},
         {"id": "epss", "name": "FIRST EPSS", "configured": True, "purpose": "Estimativa de exploração para CVEs da revisão do Lab"},
+        {"id": "cert_eu", "name": "CERT-EU", "configured": True, "purpose": "Avisos oficiais associados aos CVEs da revisão"},
+        {"id": "google_safe_browsing", "name": "Google Safe Browsing", "configured": bool(value("GOOGLE_SAFE_BROWSING_API_KEY")), "purpose": "Consulta opcional de reputação do endereço público"},
         {"id": "ai", "name": "Assistente IA", "configured": bool(value("GROQ_API_KEY")), "purpose": "Síntese por Groq com referências"},
         {"id": "exposure", "name": "Exposição de dados", "configured": bool(value("HIBP_API_KEY") and value("HIBP_VERIFIED_DOMAINS")), "purpose": "HIBP para domínios verificados; acesso condicionado"},
         {"id": "intelx", "name": "Intelligence X", "configured": False, "purpose": "Extensão condicionada a licença; sem integração ativa"},
@@ -367,13 +370,15 @@ def configuration():
         "osint": ("account_key", "Conta Tavily e chave privada. Pesquisas limitadas pela quota local e pelo plano escolhido.", "https://docs.tavily.com/documentation/api-credits"),
         "kev": ("none", "Catálogo público, sem conta. Os alertas gerais não comprovam um ataque ao domínio.", "https://www.cisa.gov/known-exploited-vulnerabilities-catalog"),
         "epss": ("none", "Dados públicos sem conta, consultados em lote por CVE a pedido. O limite mostrado pertence ao WebSecAI.", "https://www.first.org/epss/data.html"),
+        "cert_eu": ("none", "Feed RSS público recente. O cruzamento por CVE é feito no WebSecAI.", "https://cert.europa.eu/blog/read-feed-and-lead-fresh-features-for-our-cyber-fans"),
+        "google_safe_browsing": ("account_key", "Uso académico não comercial. Requer chave, limite e autorização na recolha.", "https://developers.google.com/safe-browsing/terms"),
         "ai": ("account_key", "Conta Groq e chave privada. A existência da configuração não comprova a qualidade das respostas.", "https://console.groq.com/docs/quickstart"),
         "exposure": ("subscription_verified_domain", "Requer subscrição HIBP elegível, chave, domínio verificado e um limite diário. Devolve contagens de contas desse domínio.", "https://haveibeenpwned.com/API/v3"),
         "intelx": ("not_implemented", "Extensão futura sem integração ativa. Adicionar uma chave não ativa este módulo; a utilização num produto depende de licença adequada.", "https://intelx.io/product"),
     }
     for row in rows:
         requirement, note, documentation = requirements[row["id"]]
-        group = {"urlhaus": "essential", "osint": "essential", "ai": "analysis", "kev": "context", "epss": "context", "intelx": "future"}.get(row["id"], "optional")
+        group = {"urlhaus": "essential", "osint": "essential", "ai": "analysis", "kev": "context", "epss": "context", "cert_eu": "context", "intelx": "future"}.get(row["id"], "optional")
         limit = number("SEARCH_MONTHLY_LIMIT", 200) if row["id"] == "osint" else number("AI_DAILY_LIMIT", 10) if row["id"] == "ai" else 1
         row.update(implemented=row["id"] != "intelx", group=group, ready=row["configured"] and limit > 0, access_requirement=requirement, setup_note=note, documentation_url=documentation)
         if row["id"] in {"ai", "osint"}:

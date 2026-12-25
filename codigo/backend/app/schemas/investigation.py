@@ -11,6 +11,7 @@ class InvestigationCreate(BaseModel):
     technical: bool = False
     authorized: bool = False
     optional_sources: list[Literal["phishtank", "exposure", "hibp_catalog", "urlscan"]] = Field(default_factory=list, max_length=4)
+    google_reputation: bool = False
     demo: bool = False
     @model_validator(mode="after")
     def check_input(self):
@@ -90,7 +91,7 @@ class Question(BaseModel):
 
 class RetryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    provider: Literal["hibp_catalog", "urlscan", "technical", "urlhaus", "phishtank", "osint", "exposure", "kev", "ai"]
+    provider: Literal["hibp_catalog", "urlscan", "technical", "urlhaus", "phishtank", "osint", "exposure", "kev", "ai", "google_safe_browsing"]
     authorized: bool = False
 
 

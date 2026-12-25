@@ -76,7 +76,7 @@ def compare_posture(before: dict, after: dict) -> list[dict]:
             "after": "Sinal registado" if current else "Sem correspondência nesta recolha" if current_runs.get(provider) in COMPLETE else None,
         })
 
-    for provider in sorted(THREAT_SOURCES | {"technical"}):
+    for provider in sorted(THREAT_SOURCES | {"technical", "urlscan", "google_safe_browsing"}):
         old, new = earlier_runs.get(provider), current_runs.get(provider)
         if old != new:
             changes.append({"id": provider, "group": "Cobertura", "label": provider, "before": old, "after": new})

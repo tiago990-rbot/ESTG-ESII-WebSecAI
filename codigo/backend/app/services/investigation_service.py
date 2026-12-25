@@ -22,7 +22,7 @@ from app.services import passive_sources
 
 _worker_slots = threading.Semaphore(2)
 RETRY_STATUSES = {"error", "partial", "not_configured", "access_denied", "rate_limited", "interrupted", "stale"}
-RETRY_SOURCES = {"hibp_catalog", "urlscan", "technical", "urlhaus", "phishtank", "osint", "exposure", "kev", "ai"}
+RETRY_SOURCES = {"hibp_catalog", "urlscan", "technical", "urlhaus", "phishtank", "osint", "exposure", "kev", "ai", "google_safe_browsing"}
 
 def iso(date):
     return date.replace(tzinfo=date.tzinfo or timezone.utc).isoformat() if date else None
@@ -42,7 +42,7 @@ def detail(inv):
     focused = inv.options.get("profile") == "posture"
     if focused:
         ids = set(threat_ids)
-        evidence = [entry for entry in evidence if entry["provider"] == "technical" or entry["id"] in ids]
+        evidence = [entry for entry in evidence if entry["provider"] in {"technical", "urlscan", "google_safe_browsing"} or entry["id"] in ids]
     runs = [{"provider": r.provider, "status": r.status, "message": r.message, "results_count": r.results_count, "observed_at": iso(r.observed_at)} for r in inv.runs]
     brief = None
     if focused and not inv.is_demo:
@@ -183,6 +183,8 @@ def collect_posture_sources(inv_id, target, options):
         "urlhaus": (providers.urlhaus, target),
         "osint": (providers.disclosure_search, target),
         "hibp_catalog": (passive_sources.hibp_catalog, target),
+        "urlscan": (passive_sources.urlscan, target),
+        "google_safe_browsing": (passive_sources.google_safe_browsing, target),
         "exposure": (providers.exposure, parse_target(target).host),
     }
     requested = {"urlhaus", "osint"} | selected_optional(options)
@@ -327,7 +329,7 @@ def retry_source_result(inv_id, provider, inv):
         if inv.options.get("profile") == "posture":
             return providers.guarded(providers.disclosure_search, links[0])
         return providers.guarded(providers.osint, links[0], inv.organization)
-    if provider in {"hibp_catalog", "urlscan"}:
+    if provider in {"hibp_catalog", "urlscan", "google_safe_browsing"}:
         return providers.guarded(getattr(passive_sources, provider), links[0])
     if provider == "exposure":
         return providers.guarded(providers.exposure, parse_target(links[0]).host)

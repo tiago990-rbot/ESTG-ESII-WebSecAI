@@ -49,10 +49,12 @@ def decision_report(snapshot, answers, topic):
     priorities = snapshot["brief"]["priorities"]
     picked = answers[topic]
     summary = picked["answer"]
+    if topic == "correlation" and picked["evidence_ids"]:
+        summary = "O CISA KEV regista exploração de uma falha associada à revisão do Lab. Confirma se essa revisão está em produção."
     if priorities and topic != "priorities":
         summary += " Primeiro passo: " + priorities[0]["title"] + "."
     limits = snapshot["coverage_summary"]["notes"][:7]
-    observations = [{"text": picked["answer"], "evidence_ids": picked["evidence_ids"]}] if picked["evidence_ids"] else []
+    observations = [{"text": picked["answer"], "evidence_ids": picked["evidence_ids"]}] if picked["evidence_ids"] and topic != "correlation" else []
     combined = answers["correlation"]
     correlations = [{
         "text": combined["answer"], "evidence_ids": combined["evidence_ids"], "kind": "contextual_link",

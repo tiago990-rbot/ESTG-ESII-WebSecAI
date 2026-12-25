@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import { FormEvent, KeyboardEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { investigations, downloadInvestigation, Investigation, Evidence, Claim, Comparison, DomainPriority, dateLabel, statusLabel, errorMessage } from "@/lib/investigations";
-import { providerNames } from "@/lib/evidence-view";
+import { isExternalObservation, providerNames } from "@/lib/evidence-view";
 import EvidenceCard from "./EvidenceCard";
 import EvidenceTimeline from "./EvidenceTimeline";
 import IntelligenceBrief from "./IntelligenceBrief";
@@ -13,7 +13,7 @@ import TlsMeasurements from "./TlsMeasurements";
 import HeaderAssessments from "./HeaderAssessments";
 
 const EvidenceGraph = dynamic(() => import("./EvidenceGraph"), { ssr: false, loading: () => <p role="status" className="muted">A construir o mapa de proveniência…</p> });
-const sourceNames = new Set(["urlhaus", "osint", "exposure", "hibp_catalog"]);
+const sourceNames = new Set(["urlhaus", "osint", "exposure", "hibp_catalog", "urlscan", "google_safe_browsing"]);
 const severityNames: Record<string, string> = { critical: "Crítica", high: "Elevada", medium: "Moderada", low: "Baixa" };
 const severityOrder: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
 const views = [
@@ -69,7 +69,7 @@ export default function InvestigationDetail({ id }: { id: string }) {
   useEffect(() => {
     if (!data?.id || !window.location.hash.startsWith("#evidence-")) return;
     const entryId = window.location.hash.slice("#evidence-".length);
-    const isThreat = data.threat_evidence_ids?.includes(entryId);
+    const isThreat = data.threat_evidence_ids?.includes(entryId) || data.evidence.some(entry => entry.id === entryId && isExternalObservation(entry));
     setView(isThreat ? "evidence" : "sources");
     setArchiveOpen(!isThreat);
     setPendingEvidence(entryId);
@@ -89,7 +89,7 @@ export default function InvestigationDetail({ id }: { id: string }) {
   }, [pendingEvidence, view]);
 
   function revealEvidence(entryId: string) {
-    const isThreat = data?.threat_evidence_ids?.includes(entryId);
+    const isThreat = data?.threat_evidence_ids?.includes(entryId) || data?.evidence.some(entry => entry.id === entryId && isExternalObservation(entry));
     setView(isThreat ? "evidence" : "sources");
     setArchiveOpen(!isThreat);
     setPendingEvidence(entryId);
@@ -149,7 +149,10 @@ export default function InvestigationDetail({ id }: { id: string }) {
   const allEvidence = [...data.evidence, ...data.previous_evidence];
   const threatIds = new Set(data.threat_evidence_ids ?? []);
   const signals = data.evidence.filter(entry => threatIds.has(entry.id));
-  const otherEvidence = allEvidence.filter(entry => !threatIds.has(entry.id));
+  const observations = data.evidence.filter(isExternalObservation);
+  const observationIds = new Set(observations.map(entry => entry.id));
+  const otherEvidence = allEvidence.filter(entry => !threatIds.has(entry.id) && !observationIds.has(entry.id));
+  const chronology = [...signals, ...observations];
   const numberOf = (entryId: string) => allEvidence.findIndex(entry => entry.id === entryId) + 1;
   const sourceRuns = data.runs.filter(run => sourceNames.has(run.provider) && run.status !== "not_requested");
   const consulted = sourceRuns.filter(run => ["success", "no_results", "demo"].includes(run.status)).length;
@@ -166,7 +169,7 @@ export default function InvestigationDetail({ id }: { id: string }) {
   const selectedPriority = brief?.priorities.find(priority => priority.priority === mapPriority);
   const mapEntries = selectedPriority
     ? data.evidence.filter(entry => selectedPriority.evidence_ids.includes(entry.id))
-    : signals;
+    : chronology;
   const labLink = (priority: DomainPriority) => brief?.project && priority.finding_id
     ? "/security-lab/" + brief.project.id + "#finding-" + priority.finding_id
     : null;
@@ -243,13 +246,13 @@ export default function InvestigationDetail({ id }: { id: string }) {
             )}
             {data.kind === "domain" && !data.is_demo && <DomainLabPanel key={id} id={id} onEvidence={revealEvidence} onChanged={() => setRefreshKey(key => key + 1)} />}
             {!!brief?.cve_count && <section className="card">
-              <h2>Exploração conhecida nas dependências</h2>
+              <h2>Exploração e avisos das dependências</h2>
               <p>{brief.cve_count} CVE(s) da revisão {brief.project?.revision}. A consulta usa os identificadores públicos das falhas.</p>
               {brief.exploitation_checked_at && <p className="muted">Última consulta · {dateLabel(brief.exploitation_checked_at)}</p>}
               <ul className="wb-readableList">{brief.exploitation.map(source => (
                 <li key={source.source}><strong>{providerNames[source.source] || source.source}</strong> · {statusLabel(source.status)}{brief.retained_sources.includes(source.source) ? " · Resultados anteriores preservados" : ""}<p className="muted">{source.message}</p></li>
               ))}</ul>
-              <button type="button" className="btn" disabled={busy || running} onClick={() => void refreshPriorities()}>{busy ? "A consultar…" : "Consultar CISA KEV e FIRST EPSS"}</button>
+              <button type="button" className="btn" disabled={busy || running} onClick={() => void refreshPriorities()}>{busy ? "A consultar…" : "Consultar CISA KEV, FIRST EPSS e CERT-EU"}</button>
             </section>}
           </div>
         )}
@@ -265,6 +268,10 @@ export default function InvestigationDetail({ id }: { id: string }) {
             <div className="wb-evidenceList">
               {signals.map(entry => <EvidenceCard key={entry.id} entry={entry} number={numberOf(entry.id)} investigationId={!running ? id : undefined} onReviewed={reviewed} />)}
             </div>
+            {observations.length > 0 && <section className="wb-evidenceList">
+              <h2>Histórico público e reputação</h2>
+              {observations.map(entry => <EvidenceCard key={entry.id} entry={entry} number={numberOf(entry.id)} />)}
+            </section>}
           </div>
         )}
 
@@ -278,11 +285,11 @@ export default function InvestigationDetail({ id }: { id: string }) {
                 ))}
               </ol>
             </section>
-            <EvidenceTimeline entries={signals} numberOf={numberOf} onEvidence={revealEvidence} />
-            {(signals.length > 0 || !!brief?.priorities.length) && <details className="wb-disclosure" open={!!selectedPriority}>
+            <EvidenceTimeline entries={chronology} numberOf={numberOf} onEvidence={revealEvidence} />
+            {(chronology.length > 0 || !!brief?.priorities.length) && <details className="wb-disclosure" open={!!selectedPriority}>
               <summary>Mapa de proveniência dos sinais</summary>
               {!!brief?.priorities.length && <label className="wb-selectLabel">Evidências da prioridade<select className="input" value={selectedPriority?.priority || ""} onChange={event => setMapPriority(event.target.value)}>
-                <option value="">Sinais públicos</option>{brief.priorities.map(priority => <option value={priority.priority} key={priority.priority}>{priority.priority} · {priority.title}</option>)}
+                <option value="">Sinais e observações públicas</option>{brief.priorities.map(priority => <option value={priority.priority} key={priority.priority}>{priority.priority} · {priority.title}</option>)}
               </select></label>}
               {selectedPriority && labLink(selectedPriority) && <Link className="sourceLink" href={labLink(selectedPriority)!}>Abrir achado no Lab →</Link>}
               <EvidenceGraph target={data.domain} entries={mapEntries} numberOf={numberOf} onEvidence={revealEvidence} />
@@ -353,7 +360,7 @@ export default function InvestigationDetail({ id }: { id: string }) {
         {view === "sources" && (
           <section className="card">
             <h2>Cobertura das fontes de ameaça</h2>
-            <p>{consulted} de {sourceRuns.length} consultas completas{partialSources ? ` · ${partialSources} parcial(is)` : ""} · {signals.length} sinal(is) relevante(s). Uma consulta sem correspondências também pode estar completa.</p>
+            <p>{consulted} de {sourceRuns.length} consultas completas{partialSources ? ` · ${partialSources} parcial(is)` : ""} · {signals.length} sinal(is) relevante(s) · {observations.length} observação(ões) públicas. Uma consulta sem correspondências também pode estar completa.</p>
             {sourceRuns.length === 0 && <p className="muted">Ainda não há consultas registadas para este domínio.</p>}
             <div className="runList">
               {sourceRuns.map(run => (

@@ -7,6 +7,7 @@ import re
 import threading
 import time
 import uuid
+from urllib.parse import urlsplit
 from app.core.config import ROOT, number, value
 from app.core.targets import parse_target
 from app.services import providers as p
@@ -57,9 +58,10 @@ def cached(name, query, call, ttl=3600):
                 db.execute(update(Usage).where(Usage.provider == key[0], Usage.period == key[1], Usage.count < until).values(count=until))
                 db.commit()
         if result.status in {'success', 'no_results', 'rate_limited'}:
+            lifetime = ttl if result.cache_seconds is None else result.cache_seconds
             path.parent.mkdir(parents=True, exist_ok=True)
             temp = path.with_suffix('.tmp')
-            temp.write_text(json.dumps({'expires': time.time() + ttl, 'result': asdict(result)}, ensure_ascii=False), encoding='utf-8')
+            temp.write_text(json.dumps({'expires': time.time() + lifetime, 'result': asdict(result)}, ensure_ascii=False), encoding='utf-8')
             temp.replace(path)
         return result
 
@@ -142,3 +144,53 @@ def urlscan(target):
             evidence.append(p.item('passive_scan', 'Scan público anterior: ' + host, 'Observação histórica de um scan de terceiros. Não foi submetido um novo scan nem visitado o alvo; não demonstra o estado atual.', 'https://urlscan.io/result/' + scan_id + '/', 'reported', scope='existing_public_scans', scan_at=p.publication_date(task.get('time')), relevance='candidate_match'))
         return p.Result('success' if evidence else 'no_results', 'Pesquisa passiva de até dez scans públicos. Ausência de scans não comprova segurança.', evidence)
     return cached('urlscan-public-search', domain, request)
+
+
+def google_safe_browsing(target):
+    key = value("GOOGLE_SAFE_BROWSING_API_KEY")
+    limit = number("GOOGLE_SAFE_BROWSING_DAILY_LIMIT", 0)
+    if not key or not limit:
+        return p.Result("not_configured", "Google Safe Browsing requer chave e limite configurados.")
+    parsed = parse_target(target)
+    root = urlsplit(parsed.url)._replace(path="/").geturl()
+    labels = {"MALWARE": "malware", "UNWANTED_SOFTWARE": "software indesejado"}
+
+    def request():
+        p.reserve("google_safe_browsing", limit, daily=True)
+        p.reserve("google_safe_browsing_minute", 1, minute=True)
+        payload = p.json_request(
+            "GET", "https://safebrowsing.googleapis.com/v5/urls:search",
+            params={"urls": root, "alt": "json"}, headers={"X-Goog-Api-Key": key},
+        )
+        matches = payload.get("threats", [])
+        duration = payload.get("cacheDuration", "")
+        if not isinstance(matches, list) or not isinstance(duration, str) or not re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,9})?s", duration):
+            raise p.SourceError("error", "O Google Safe Browsing devolveu uma resposta inesperada.")
+        categories = set()
+        for match in matches:
+            if not isinstance(match, dict) or not isinstance(match.get("url"), str):
+                continue
+            try:
+                if parse_target(match["url"]).url != root:
+                    continue
+            except ValueError:
+                continue
+            types = match.get("threatTypes", [])
+            if isinstance(types, list):
+                categories.update(labels[kind] for kind in types if isinstance(kind, str) and kind in labels)
+        entries = []
+        if categories:
+            entries.append(p.item(
+                "reputation_observation", "Observação de reputação · Google Safe Browsing",
+                "À data da consulta, o Google Safe Browsing associou o endereço a " + " e ".join(sorted(categories))
+                + ". A cobertura pode ser incompleta e a classificação pode mudar.",
+                "https://transparencyreport.google.com/safe-browsing/search", "reported",
+                scope="public_origin_reputation", relevance="needs_review",
+            ))
+        return p.Result(
+            "success" if entries else "no_results",
+            "Consulta de reputação ao endereço público da aplicação.",
+            entries, cache_seconds=float(duration[:-1]),
+        )
+
+    return cached("google_safe_browsing", root, request)
