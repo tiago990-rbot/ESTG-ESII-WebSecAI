@@ -33,6 +33,7 @@ def json_request(method: str, url: str, *, raw=False, **kwargs):
     # All caller URLs are fixed provider endpoints, never user-selected hosts.
     from app.services import quotas
     provider = {"api.groq.com":"groq", "api.tavily.com":"tavily", "urlhaus-api.abuse.ch":"urlhaus", "checkurl.phishtank.com":"phishtank", "haveibeenpwned.com":"hibp_catalog", "urlscan.io":"urlscan", "api.first.org":"epss", "cert.europa.eu":"cert_eu", "safebrowsing.googleapis.com":"google_safe_browsing"}.get(urlsplit(url).hostname)
+    provider = provider or {"threatfox-api.abuse.ch": "threatfox", "data.sec.gov": "sec_edgar"}.get(urlsplit(url).hostname)
     scope = kwargs.get("json", {}).get("model", "account") if provider == "groq" else "account"
     if provider == "hibp_catalog" and '/breachedDomain/' in url:provider='exposure'
     if provider:
@@ -257,7 +258,8 @@ def disclosure_search(target: str) -> Result:
     if not key:
         return Result("not_configured", "Pesquisa de divulgações sem chave Tavily.")
     domain = parse_target(target).host
-    preferred = sorted({domain, "cncs.gov.pt", "cnpd.pt", "enisa.europa.eu", "cisa.gov"})
+    authorities = {"cncs.gov.pt", "cnpd.pt", "enisa.europa.eu", "cisa.gov", "cert.europa.eu"}
+    preferred = sorted(authorities | {domain})
     reserve("tavily", number("SEARCH_MONTHLY_LIMIT", 200))
     reserve_acceptance("tavily")
     data = json_request(
@@ -285,15 +287,22 @@ def disclosure_search(target: str) -> Result:
             continue
         # Tracking queries and duplicate headlines add no independent evidence.
         identity = re.sub(r"\W+", " ", title.lower()).strip()
-        group = "preferred_publisher" if any(publisher == host or publisher.endswith("." + host) for host in preferred) else "public_reference"
+        if publisher in {domain, "www." + domain}:
+            group = "first_party"
+        elif any(publisher == host or publisher.endswith("." + host) for host in authorities):
+            group = "public_authority"
+        else:
+            group = "public_reference"
         entries.append((group, identity, item(
             "incident_report", "Divulgação pública candidata",
             "A pesquisa encontrou uma referência a um incidente com possível exposição de dados e menção exata do domínio. Confirma a identidade e o impacto na fonte.",
             url, "unverified", row.get("published_date"), scope="public_security_disclosure",
             relevance="candidate_match", matched_by="domain", identity_status="candidate", publisher_group=group,
+            publisher_host=publisher,
         )))
     selected = []
-    for _, identity, entry in sorted(entries, key=lambda row: row[0] != "preferred_publisher"):
+    order = {"first_party": 0, "public_authority": 1, "public_reference": 2}
+    for _, identity, entry in sorted(entries, key=lambda row: order[row[0]]):
         keys = {("url", entry["source_url"])}
         if entry["published_at"] and len(identity.split()) >= 5:
             keys.add(("headline", identity, entry["published_at"][:10]))
@@ -359,6 +368,8 @@ def configuration():
         {"id": "kev", "name": "CISA KEV", "configured": True, "purpose": "Exploração conhecida para CVEs da revisão do Lab"},
         {"id": "epss", "name": "FIRST EPSS", "configured": True, "purpose": "Estimativa de exploração para CVEs da revisão do Lab"},
         {"id": "cert_eu", "name": "CERT-EU", "configured": True, "purpose": "Avisos oficiais associados aos CVEs da revisão"},
+        {"id": "threatfox", "name": "ThreatFox", "configured": bool(value("THREATFOX_AUTH_KEY")), "purpose": "Indicadores comunitários de malware por domínio exato"},
+        {"id": "sec_edgar", "name": "SEC EDGAR", "configured": bool(value("SEC_EDGAR_USER_AGENT")), "purpose": "Declarações de incidente para um emitente identificado por CIK"},
         {"id": "google_safe_browsing", "name": "Google Safe Browsing", "configured": bool(value("GOOGLE_SAFE_BROWSING_API_KEY")), "purpose": "Consulta opcional de reputação do endereço público"},
         {"id": "ai", "name": "Assistente IA", "configured": bool(value("GROQ_API_KEY")), "purpose": "Síntese por Groq com referências"},
         {"id": "exposure", "name": "Exposição de dados", "configured": bool(value("HIBP_API_KEY") and value("HIBP_VERIFIED_DOMAINS")), "purpose": "HIBP para domínios verificados; acesso condicionado"},
@@ -371,6 +382,8 @@ def configuration():
         "kev": ("none", "Catálogo público, sem conta. Os alertas gerais não comprovam um ataque ao domínio.", "https://www.cisa.gov/known-exploited-vulnerabilities-catalog"),
         "epss": ("none", "Dados públicos sem conta, consultados em lote por CVE a pedido. O limite mostrado pertence ao WebSecAI.", "https://www.first.org/epss/data.html"),
         "cert_eu": ("none", "Feed RSS público recente. O cruzamento por CVE é feito no WebSecAI.", "https://cert.europa.eu/blog/read-feed-and-lead-fresh-features-for-our-cyber-fans"),
+        "threatfox": ("account_key", "Chave comunitária abuse.ch e limite local de pedidos.", "https://threatfox.abuse.ch/api/"),
+        "sec_edgar": ("none", "API pública. Configure um contacto da equipa e indique o CIK do emitente na recolha.", "https://www.sec.gov/search-filings/edgar-application-programming-interfaces"),
         "google_safe_browsing": ("account_key", "Uso académico não comercial. Requer chave, limite e autorização na recolha.", "https://developers.google.com/safe-browsing/terms"),
         "ai": ("account_key", "Conta Groq e chave privada. A existência da configuração não comprova a qualidade das respostas.", "https://console.groq.com/docs/quickstart"),
         "exposure": ("subscription_verified_domain", "Requer subscrição HIBP elegível, chave, domínio verificado e um limite diário. Devolve contagens de contas desse domínio.", "https://haveibeenpwned.com/API/v3"),

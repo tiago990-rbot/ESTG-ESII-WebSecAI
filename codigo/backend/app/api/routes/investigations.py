@@ -3,14 +3,16 @@ from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 from sqlalchemy import update
+from sqlalchemy.exc import IntegrityError
+from urllib.parse import quote
 from app.core.config import value
 from app.core.security import get_current_user
 from app.core.targets import parse_target
 from app.db.session import get_db
 from app.models.user import User
-from app.models.investigation import Investigation, ProviderRun, AIReport, EvidenceReview
+from app.models.investigation import Investigation, ProviderRun, AIReport, Evidence, EvidenceReview
 from app.models.lab import LabProject
-from app.schemas.investigation import InvestigationCreate, Question, RetryRequest, EvidenceReviewCreate, LabLink
+from app.schemas.investigation import InvestigationCreate, Question, RetryRequest, EvidenceReviewCreate, LabLink, ExternalObservation
 from app.services import providers, ai_service, lab_service
 from app.services.domain_posture import compare_posture
 from app.services.investigation_service import detail, iso, run_investigation, run_retry
@@ -55,17 +57,20 @@ def create(data: InvestigationCreate, tasks: BackgroundTasks, db: Session = Depe
     if data.profile == "posture":
         configured = {row["id"] for row in providers.configuration() if row["configured"]}
         verified = {host.strip().lower() for host in value("HIBP_VERIFIED_DOMAINS").split(",")}
-        choices = {"hibp_catalog", "urlscan"}
+        choices = {"hibp_catalog", "urlscan", "threatfox"}
         if data.google_reputation:
             choices.add("google_safe_browsing")
         if domain in verified and data.authorized:
             choices.add("exposure")
+        if data.sec_cik:
+            choices.add("sec_edgar")
         previous_options = db.query(Investigation.options).filter_by(
             user_id=user.id, domain=domain, kind="domain", is_demo=False,
         ).order_by(Investigation.created_at.desc(), Investigation.id.desc()).first()
         options = {
             "profile": "posture", "technical": data.technical,
             "optional_sources": sorted(configured & choices),
+            "sec_cik": data.sec_cik,
             "lab_project_id": (previous_options[0] or {}).get("lab_project_id") if previous_options else None,
         }
     inv = Investigation(id=str(uuid.uuid4()), user_id=user.id, target=target, domain=domain, kind=data.kind, organization=redact(data.organization), options=options, is_demo=data.demo, status="queued")
@@ -127,6 +132,47 @@ def linked_lab(investigation_id: str, db: Session = Depends(get_db), user: User 
                     "findings": [{key: finding[key] for key in ("id", "title", "tool", "severity", "origin", "retained_from_earlier_attempt")}
                                  for finding in findings[:3]]},
     }
+
+
+@router.post("/{investigation_id}/observations", status_code=201)
+def record_observation(investigation_id: str, data: ExternalObservation, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    inv = owned(db, user, investigation_id, lock=True)
+    if inv.kind != "domain" or inv.is_demo or inv.status in {"queued", "running"}:
+        raise HTTPException(409, "Abra uma recolha concluída de um domínio para registar a observação.")
+    sources = {
+        "search_console": ("Google Search Console", "https://search.google.com/search-console/security-issues"),
+        "shadowserver": ("Shadowserver", "https://www.shadowserver.org/what-we-do/network-reporting/"),
+        "virustotal": ("VirusTotal", "https://www.virustotal.com/gui/domain/" + quote(inv.domain, safe=".")),
+    }
+    findings = {
+        "malware": "Sinal de malware",
+        "suspicious_content": "Conteúdo suspeito",
+        "exposed_service": "Serviço exposto",
+        "security_issue": "Problema de segurança",
+        "no_findings": "Consulta sem alertas",
+    }
+    name, link = sources[data.provider]
+    observed = data.date.isoformat()
+    entry_id = str(uuid.uuid5(uuid.UUID(inv.id), f"observation|{data.provider}|{data.finding}|{observed}"))
+    if any(entry.id == entry_id for entry in inv.evidence):
+        return detail(inv)
+    if sum(entry.category == "owner_observation" for entry in inv.evidence) >= 36:
+        raise HTTPException(409, "Este dossiê já contém 36 observações registadas.")
+    entry = providers.item(
+        "owner_observation", findings[data.finding] + " · " + name,
+        "O utilizador registou a leitura de um relatório para " + inv.domain + ". Confirma a informação no relatório de origem.",
+        link, "user_recorded", scope="user_declared_domain_report", scan_at=observed,
+        relevance="needs_review",
+    )
+    db.add(Evidence(id=entry_id, investigation_id=inv.id, provider=data.provider, **entry))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if db.get(Evidence, entry_id) is None:
+            raise
+    db.expire_all()
+    return detail(owned(db, user, investigation_id))
 
 
 @router.post("/{investigation_id}/lab")

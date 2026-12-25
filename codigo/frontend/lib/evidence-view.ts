@@ -1,6 +1,7 @@
 import type { Evidence } from "./investigations";
 
 export const providerNames: Record<string, string> = { lab: "Security Lab", epss: "FIRST EPSS", cert_eu: "CERT-EU", google_safe_browsing: "Google Safe Browsing", hibp_catalog: "HIBP — metadados públicos", urlscan: "urlscan.io",
+  threatfox: "ThreatFox", sec_edgar: "SEC EDGAR", search_console: "Google Search Console", shadowserver: "Shadowserver", virustotal: "VirusTotal", osv: "OSV",
   osint: "Pesquisa pública", ai: "Síntese IA", technical: "Verificações técnicas",
   urlhaus: "URLhaus", phishtank: "PhishTank", kev: "CISA KEV", exposure: "Exposição de dados", message: "Regras da mensagem",
 };
@@ -9,6 +10,7 @@ export const categoryNames: Record<string, string> = {
   kev_general: "Alerta geral KEV", kev_candidate: "Candidato KEV", message_signal: "Sinal da mensagem",
   malware: "Indicador de malware", phishing: "Indicador de phishing",
   passive_scan: "Observação pública anterior", reputation_observation: "Reputação na data da consulta",
+  owner_observation: "Observação registada", issuer_disclosure: "Declaração de emitente", malware_indicator: "Indicador de malware",
   technical_posture: "Postura de configuração", technical: "Verificação técnica",
 };
 export const relationNames = {
@@ -44,8 +46,10 @@ export function evidenceDate(entry: Evidence, field: TimelineField) {
 }
 
 export function isExternalObservation(entry: Evidence) {
+  if (entry.review?.is_current && (entry.review.status === "contested" || entry.review.identity_status === "does_not_match")) return false;
   return (entry.provider === "urlscan" && entry.category === "passive_scan") ||
-    (entry.provider === "google_safe_browsing" && entry.category === "reputation_observation");
+    (entry.provider === "google_safe_browsing" && entry.category === "reputation_observation") ||
+    entry.category === "issuer_disclosure" || entry.category === "owner_observation";
 }
 
 export function dateTimestamp(value: string | null): number | null {

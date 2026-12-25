@@ -1,7 +1,7 @@
 """Scope and compare saved domain observations."""
 from app.services.scan_explanations import scan_checks
 
-THREAT_SOURCES = {"urlhaus", "osint", "hibp_catalog", "exposure"}
+THREAT_SOURCES = {"urlhaus", "osint", "hibp_catalog", "exposure", "threatfox"}
 COMPLETE = {"success", "no_results", "demo"}
 
 
@@ -16,6 +16,8 @@ def threat_signal(entry: dict) -> bool:
         return False
     if provider == "urlhaus":
         return category == "malware"
+    if provider == "threatfox":
+        return category == "malware_indicator" and meta.get("scope") == "exact_domain_indicator"
     if provider == "exposure":
         return category == "exposure"
     if provider == "hibp_catalog":
@@ -76,7 +78,7 @@ def compare_posture(before: dict, after: dict) -> list[dict]:
             "after": "Sinal registado" if current else "Sem correspondência nesta recolha" if current_runs.get(provider) in COMPLETE else None,
         })
 
-    for provider in sorted(THREAT_SOURCES | {"technical", "urlscan", "google_safe_browsing"}):
+    for provider in sorted(THREAT_SOURCES | {"technical", "urlscan", "google_safe_browsing", "sec_edgar"}):
         old, new = earlier_runs.get(provider), current_runs.get(provider)
         if old != new:
             changes.append({"id": provider, "group": "Cobertura", "label": provider, "before": old, "after": new})

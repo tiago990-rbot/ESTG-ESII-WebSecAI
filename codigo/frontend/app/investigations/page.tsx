@@ -14,6 +14,8 @@ function Workspace() {
   const [authorized, setAuthorized] = useState(false);
   const [googleAvailable, setGoogleAvailable] = useState(false);
   const [googleReputation, setGoogleReputation] = useState(false);
+  const [secAvailable, setSecAvailable] = useState(false);
+  const [secCik, setSecCik] = useState("");
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -30,7 +32,11 @@ function Workspace() {
       .catch(reason => { if (active) setLoadError(errorMessage(reason)); })
       .finally(() => { if (active) setLoading(false); });
     investigations.providers()
-      .then(result => { if (active) setGoogleAvailable(result.providers.some(provider => provider.id === "google_safe_browsing" && provider.ready)); })
+      .then(result => {
+        if (!active) return;
+        setGoogleAvailable(result.providers.some(provider => provider.id === "google_safe_browsing" && provider.ready));
+        setSecAvailable(result.providers.some(provider => provider.id === "sec_edgar" && provider.ready));
+      })
       .catch(() => {});
     return () => { active = false; };
   }, []);
@@ -41,7 +47,7 @@ function Workspace() {
     setBusy(true);
     setError("");
     try {
-      const result = await investigations.create({ kind: "domain", profile: "posture", target: target.trim(), technical, authorized: technical && authorized, google_reputation: googleAvailable && googleReputation });
+      const result = await investigations.create({ kind: "domain", profile: "posture", target: target.trim(), technical, authorized: technical && authorized, google_reputation: googleAvailable && googleReputation, sec_cik: secAvailable ? secCik.trim() : "" });
       router.push("/investigations/" + result.id);
     } catch (reason) {
       setError(errorMessage(reason));
@@ -77,6 +83,14 @@ function Workspace() {
                 <input type="checkbox" checked={googleReputation} onChange={event => setGoogleReputation(event.target.checked)} />
                 <span>Consultar Google Safe Browsing <small className="muted">O endereço público de base é enviado à Google. A cobertura pode ser incompleta e os resultados podem mudar.</small></span>
               </label>
+            )}
+            {secAvailable && (
+              <details className="wb-disclosure">
+                <summary>Consultar declarações na SEC EDGAR</summary>
+                <label htmlFor="sec-cik">CIK do emitente associado à aplicação</label>
+                <input id="sec-cik" className="input" inputMode="numeric" pattern="[0-9]{1,10}" maxLength={10} value={secCik} onChange={event => setSecCik(event.target.value)} />
+                <small className="muted">Opcional. O CIK é o identificador público do emitente na SEC.</small>
+              </details>
             )}
             {error && <p className="error" role="alert">{error}</p>}
             <button type="submit" className="btn primary" disabled={busy}>

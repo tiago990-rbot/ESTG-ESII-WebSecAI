@@ -1,5 +1,6 @@
 """Build an owner-scoped brief from saved observations and a linked Lab revision."""
 from datetime import datetime, timezone
+import re
 
 from sqlalchemy.orm import object_session
 
@@ -124,6 +125,19 @@ def lab_brief(inv, evidence, runs):
         title = scrub(finding["title"])[:115]
         description = "Resultado importado na revisão associada."
         related = finding_cves(finding)
+        malicious_package = re.fullmatch(r"MAL-[0-9]{4}-[0-9]{1,12}", finding["rule"]) if tool == "osv" else None
+        if malicious_package:
+            advisory_id = malicious_package.group()
+            advisory_ref = ref + "-malicious-package"
+            description = "A revisão importada pelo Lab referencia " + advisory_id + ", um aviso de pacote malicioso no OSV. Confirma o pacote e a versão instalada."
+            additional.append(lab_evidence(advisory_ref, "osv", "Pacote malicioso · " + advisory_id,
+                                          "Conferir o pacote e as versões referenciadas no aviso original.",
+                                          project.created_at.isoformat(), "https://osv.dev/vulnerability/" + advisory_id))
+            additional.append(lab_evidence(ref, "lab", title, description, project.created_at.isoformat()))
+            add_action((-1, 0, title), "Investigar pacote malicioso · " + title, description,
+                       "Confirmar o pacote e a versão. Se estiver afetado, substituí-lo e repetir a análise de dependências.",
+                       [ref, advisory_ref], finding["id"])
+            continue
         if tool == "osv":
             package = finding.get("dependency") or {}
             name, version = package.get("name"), package.get("version")
@@ -191,12 +205,12 @@ def lab_brief(inv, evidence, runs):
             add_action((1 if severity in {"critical", "high"} else 3, SEVERITY[severity], entry["title"]),
                        recommendation or ("Rever " + entry["title"]), reason,
                        "Repetir a medição e confirmar que o resultado já cumpre a configuração esperada.", [entry["id"]])
-        elif entry["provider"] in {"urlhaus", "hibp_catalog", "exposure", "osint"} and not entry["meta"].get("retained_from_earlier_attempt"):
+        elif entry["provider"] in {"urlhaus", "hibp_catalog", "exposure", "osint", "threatfox"} and not entry["meta"].get("retained_from_earlier_attempt"):
             review = entry.get("review") or {}
             if review.get("is_current") and (review.get("status") == "contested" or review.get("identity_status") == "does_not_match"):
                 continue
             label = "Validar a referência na fonte original" if uncertain(entry) else "Rever o sinal com o responsável da aplicação"
-            add_action((1 if entry["provider"] == "urlhaus" else 4, 0, entry["id"]), label,
+            add_action((1 if entry["provider"] in {"urlhaus", "threatfox"} else 4, 0, entry["id"]), label,
                        entry["description"], "Conferir o domínio, a data e o âmbito na fonte e registar a confirmação ou a divergência.",
                        [entry["id"]])
 

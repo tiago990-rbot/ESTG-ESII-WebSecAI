@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { investigations, downloadInvestigation, Investigation, Evidence, Claim, Comparison, DomainPriority, dateLabel, statusLabel, errorMessage } from "@/lib/investigations";
 import { isExternalObservation, providerNames } from "@/lib/evidence-view";
 import EvidenceCard from "./EvidenceCard";
+import ExternalObservationForm from "./ExternalObservationForm";
 import EvidenceTimeline from "./EvidenceTimeline";
 import IntelligenceBrief from "./IntelligenceBrief";
 import DomainLabPanel from "./DomainLabPanel";
@@ -13,7 +14,7 @@ import TlsMeasurements from "./TlsMeasurements";
 import HeaderAssessments from "./HeaderAssessments";
 
 const EvidenceGraph = dynamic(() => import("./EvidenceGraph"), { ssr: false, loading: () => <p role="status" className="muted">A construir o mapa de proveniência…</p> });
-const sourceNames = new Set(["urlhaus", "osint", "exposure", "hibp_catalog", "urlscan", "google_safe_browsing"]);
+const sourceNames = new Set(["urlhaus", "osint", "exposure", "hibp_catalog", "urlscan", "google_safe_browsing", "threatfox", "sec_edgar"]);
 const severityNames: Record<string, string> = { critical: "Crítica", high: "Elevada", medium: "Moderada", low: "Baixa" };
 const severityOrder: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
 const views = [
@@ -269,9 +270,11 @@ export default function InvestigationDetail({ id }: { id: string }) {
               {signals.map(entry => <EvidenceCard key={entry.id} entry={entry} number={numberOf(entry.id)} investigationId={!running ? id : undefined} onReviewed={reviewed} />)}
             </div>
             {observations.length > 0 && <section className="wb-evidenceList">
-              <h2>Histórico público e reputação</h2>
-              {observations.map(entry => <EvidenceCard key={entry.id} entry={entry} number={numberOf(entry.id)} />)}
+              <h2>Relatórios e observações do domínio</h2>
+              {observations.map(entry => <EvidenceCard key={entry.id} entry={entry} number={numberOf(entry.id)}
+                investigationId={!running && entry.category === "owner_observation" ? id : undefined} onReviewed={reviewed} />)}
             </section>}
+            {!data.is_demo && data.kind === "domain" && !running && <ExternalObservationForm id={id} onSaved={reviewed} />}
           </div>
         )}
 
@@ -360,7 +363,7 @@ export default function InvestigationDetail({ id }: { id: string }) {
         {view === "sources" && (
           <section className="card">
             <h2>Cobertura das fontes de ameaça</h2>
-            <p>{consulted} de {sourceRuns.length} consultas completas{partialSources ? ` · ${partialSources} parcial(is)` : ""} · {signals.length} sinal(is) relevante(s) · {observations.length} observação(ões) públicas. Uma consulta sem correspondências também pode estar completa.</p>
+            <p>{consulted} de {sourceRuns.length} consultas completas{partialSources ? ` · ${partialSources} parcial(is)` : ""} · {signals.length} sinal(is) relevante(s) · {observations.length} relatório(s) ou observação(ões). Uma consulta sem correspondências também pode estar completa.</p>
             {sourceRuns.length === 0 && <p className="muted">Ainda não há consultas registadas para este domínio.</p>}
             <div className="runList">
               {sourceRuns.map(run => (

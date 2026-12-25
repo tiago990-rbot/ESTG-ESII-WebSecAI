@@ -1,3 +1,4 @@
+from datetime import date, datetime, timezone
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -12,11 +13,14 @@ class InvestigationCreate(BaseModel):
     authorized: bool = False
     optional_sources: list[Literal["phishtank", "exposure", "hibp_catalog", "urlscan"]] = Field(default_factory=list, max_length=4)
     google_reputation: bool = False
+    sec_cik: str = Field(default="", pattern=r"^(?:[0-9]{1,10})?$")
     demo: bool = False
     @model_validator(mode="after")
     def check_input(self):
         if self.profile == "posture" and (self.kind != "domain" or self.demo):
             raise ValueError("A análise de postura requer um domínio.")
+        if self.sec_cik and (self.profile != "posture" or not int(self.sec_cik)):
+            raise ValueError("Indica um CIK válido para a recolha de uma aplicação.")
         if self.demo:
             return self
         if self.technical and (not self.authorized or self.kind != "domain"):
@@ -30,6 +34,20 @@ class InvestigationCreate(BaseModel):
 
 class LabLink(BaseModel):
     project_id: str | None = Field(default=None, min_length=36, max_length=36)
+
+
+class ExternalObservation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    provider: Literal["search_console", "shadowserver", "virustotal"]
+    date: date
+    finding: Literal["malware", "suspicious_content", "exposed_service", "security_issue", "no_findings"]
+    confirmed_scope: Literal[True]
+
+    @model_validator(mode="after")
+    def validate_date(self):
+        if self.date > datetime.now(timezone.utc).date():
+            raise ValueError("A data do relatório deve corresponder a uma observação já efetuada.")
+        return self
 
 class Claim(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -91,7 +109,7 @@ class Question(BaseModel):
 
 class RetryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    provider: Literal["hibp_catalog", "urlscan", "technical", "urlhaus", "phishtank", "osint", "exposure", "kev", "ai", "google_safe_browsing"]
+    provider: Literal["hibp_catalog", "urlscan", "technical", "urlhaus", "phishtank", "osint", "exposure", "kev", "ai", "google_safe_browsing", "threatfox", "sec_edgar"]
     authorized: bool = False
 
 

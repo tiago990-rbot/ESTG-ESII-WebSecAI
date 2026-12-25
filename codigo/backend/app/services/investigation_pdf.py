@@ -20,7 +20,10 @@ LINE = colors.HexColor("#d7e2e5")
 AMBER = colors.HexColor("#805822")
 PROVIDERS = {"osint": "Pesquisa pública", "technical": "Verificações técnicas", "urlhaus": "URLhaus", "phishtank": "PhishTank", "kev": "CISA KEV", "exposure": "Exposição de dados", "ai": "Síntese IA", "message": "Regras da mensagem", "hibp_catalog": "HIBP — metadados públicos", "urlscan": "urlscan — pesquisa passiva"}
 PROVIDERS.update(cert_eu="CERT-EU", epss="FIRST EPSS", lab="Security Lab", google_safe_browsing="Google Safe Browsing")
+PROVIDERS.update(threatfox="ThreatFox", sec_edgar="SEC EDGAR", search_console="Google Search Console", shadowserver="Shadowserver", virustotal="VirusTotal", osv="OSV")
 STATUS = {"completed": "Concluída", "partial": "Parcial", "running": "Em curso", "queued": "Em fila", "interrupted": "Interrompida", "error": "Erro", "success": "Consultada", "no_results": "Sem correspondências", "demo": "Demonstração", "not_configured": "Sem acesso", "not_requested": "Não solicitada", "rate_limited": "Quota atingida", "access_denied": "Acesso recusado", "stale": "Síntese desatualizada", "unverified": "Por verificar", "allegation": "Alegação", "reported": "Reportado pela fonte", "known_exploited": "Exploração conhecida"}
+
+STATUS["user_recorded"] = "Registado pelo utilizador"
 
 def date_label(value):
     if not value:
@@ -360,11 +363,11 @@ def investigation_pdf(snapshot: dict, exported_at=None) -> bytes:
     if previous:
         add(str(len(previous)) + " evidência(s) anterior(es) fora desta cronologia; consultar o anexo.", "small")
     captures = sorted(
-        (entry for entry in related if entry["provider"] == "urlscan" and entry.get("meta", {}).get("scan_at")),
+        (entry for entry in related if entry.get("meta", {}).get("scan_at")),
         key=lambda entry: entry["meta"]["scan_at"], reverse=True,
     )
     if captures:
-        add("Observações públicas anteriores", "h2")
+        add("Datas das observações e dos relatórios", "h2")
         table(["OBSERVAÇÃO", "DATA ORIGINAL"], [
             ["E" + str(index[entry["id"]]) + " · " + entry["title"], date_label(entry["meta"]["scan_at"])]
             for entry in captures[:10]
@@ -409,8 +412,12 @@ def investigation_pdf(snapshot: dict, exported_at=None) -> bytes:
         meta = entry.get("meta", {})
         if meta.get("provider_queried_at"):
             add("Consulta original ao fornecedor: " + date_label(meta["provider_queried_at"]) + ". O resultado pode ter sido reutilizado da cache.", "small")
-        if entry["provider"] == "urlscan" and meta.get("scan_at"):
-            add("Data da observação pública: " + date_label(meta["scan_at"]), "small")
+        if meta.get("scan_at"):
+            add("Data da observação na fonte: " + date_label(meta["scan_at"]), "small")
+        if entry.get("category") == "owner_observation":
+            add("Origem: observação registada pelo utilizador a partir de um relatório.", "small")
+        if entry["provider"] == "osint" and meta.get("publisher_host"):
+            add("Domínio de publicação: " + meta["publisher_host"], "small")
         if meta.get("not_returned_in_latest_success"):
             note("RECOLHA ANTERIOR: não devolvida na última consulta concluída; não integra os resultados atuais nem prova desaparecimento da ameaça.")
         elif meta.get("retained_from_earlier_attempt"):

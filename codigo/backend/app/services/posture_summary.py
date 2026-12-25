@@ -7,7 +7,7 @@ def topic_answers(snapshot):
     by_provider = lambda names: [e for e in rows if e["provider"] in names]
     public = by_provider({"osint", "hibp_catalog", "exposure"})
     technical = by_provider({"technical"})
-    current = by_provider({"urlhaus"})
+    current = by_provider({"urlhaus", "threatfox"})
     priorities = snapshot["brief"]["priorities"]
     joined = next((action for action in priorities if any(ref.endswith("-kev") for ref in action["evidence_ids"])), None)
 
@@ -29,7 +29,7 @@ def topic_answers(snapshot):
             "Os resultados passaram a filtragem por domínio. Confirma a organização e o ativo na fonte original." if public else "Faltam referências públicas relevantes para confirmar a identidade do ativo referido.",
             ids(public), "Uma menção ao domínio por terceiros pode ter um contexto diferente."),
         "current_signals": answer("current_signals",
-            f"O URLhaus devolveu {len(current)} registo(s). Abre a evidência para conferir a data e o estado na fonte." if current else "A recolha não guardou sinais do URLhaus para este domínio.",
+            f"Os catálogos de malware devolveram {len(current)} registo(s). Abre as referências para conferir as datas e os estados nas fontes." if current else "A recolha não guardou sinais dos catálogos de malware para este domínio.",
             ids(current), "Um registo de reputação pode ser histórico. A avaliação de compromisso atual exige evidência adicional."),
         "technical": answer("technical",
             technical[0]["description"] if technical else "O dossiê não tem achados técnicos com evidência associada para resumir.",
