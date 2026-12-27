@@ -2,6 +2,7 @@ import type { ScanDetail } from "@/lib/types";
 import { formatDate } from "@/lib/scan-helpers";
 import TlsMeasurements from "./TlsMeasurements";
 import HeaderAssessments from "./HeaderAssessments";
+import { CookieMeasurements, HttpMeasurements } from "./HttpMeasurements";
 
 function yesNo(value: boolean | null | undefined) {
   if (value === true) return { label: "Sim", className: "status ok" };
@@ -47,7 +48,6 @@ export default function AnalysisDashboard({ scan }: { scan: ScanDetail }) {
   const tls = details.tls || {};
   const http = details.http || {};
   const headers = http.headers || {};
-  const cookies = http.cookies || {};
   const publicFiles = details.public_files || {};
 
   return (
@@ -108,12 +108,7 @@ export default function AnalysisDashboard({ scan }: { scan: ScanDetail }) {
               <p>Resposta do site e redirecionamento.</p>
             </div>
           </div>
-          <CheckRow label="HTTP respondeu" value={http.http_ok} />
-          <CheckRow label="HTTPS respondeu" value={http.https_ok} />
-          <CheckRow label="HTTP redireciona para HTTPS" value={http.http_to_https_redirect} />
-          <InfoRow label="Status code" value={http.status_code} />
-          <InfoRow label="URL final" value={http.final_url} />
-          <ErrorBox error={http.error} />
+          <HttpMeasurements http={http} />
         </section>
 
         <section className="miniCard">
@@ -133,14 +128,9 @@ export default function AnalysisDashboard({ scan }: { scan: ScanDetail }) {
             <span className="iconBubble">🍪</span>
             <div>
               <h3>Cookies</h3>
-              <p>Atributos básicos de segurança dos cookies recebidos nesta resposta.</p>
             </div>
           </div>
-          <CheckRow label="Existem cookies" value={cookies.has_cookies} />
-          <InfoRow label="Total de cookies" value={cookies.total} />
-          <CheckRow label="Todos com Secure" value={cookies.all_secure} help="Cookies só enviados por HTTPS." />
-          <CheckRow label="Todos com HttpOnly" value={cookies.all_httponly} help="Bloqueia acesso por JavaScript." />
-          <CheckRow label="Todos com SameSite" value={cookies.all_samesite} help="Ajuda a reduzir CSRF." />
+          <CookieMeasurements http={http} />
         </section>
 
         <section className="miniCard">

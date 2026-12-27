@@ -83,8 +83,10 @@ class PublicResponse:
     headers: dict
     cookie_headers: list[str]
     header_fields: dict[str, list[str]] | None = None
+    redirect_statuses: tuple[int, ...] = ()
 
 def public_get(url: str, max_redirects: int = 4) -> PublicResponse:
+    redirects = []
     for hop in range(max_redirects + 1):
         target = parse_target(url)
         connection = http.client.HTTPConnection(target.host, target.port, timeout=6)
@@ -101,9 +103,10 @@ def public_get(url: str, max_redirects: int = 4) -> PublicResponse:
             if response.status in {301, 302, 303, 307, 308} and headers.get("location"):
                 if hop == max_redirects:
                     raise ValueError("Limite de redirecionamentos atingido.")
+                redirects.append(response.status)
                 url = urljoin(target.url, headers["location"])
                 continue
-            return PublicResponse(target.url, response.status, headers, cookies, header_fields)
+            return PublicResponse(target.url, response.status, headers, cookies, header_fields, tuple(redirects))
         finally:
             connection.close()
             raw_socket.close()

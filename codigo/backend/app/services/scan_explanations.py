@@ -31,7 +31,8 @@ CHECKS = (
     ("cookies", "has_cookies", "Cookies reconhecidos na resposta"),
     ("cookies", "all_secure", "Todos os cookies reconhecidos com Secure"),
     ("cookies", "all_httponly", "Todos os cookies reconhecidos com HttpOnly"),
-    ("cookies", "all_samesite", "Todos os cookies reconhecidos com SameSite"),
+    ("cookies", "all_samesite", "Todos os cookies reconhecidos com SameSite indicado"),
+    ("cookies", "all_samesite_valid", "Todos os cookies reconhecidos com SameSite válido e compatível com Secure"),
     ("public_files", "robots_txt_found", "robots.txt devolveu HTTP 200"),
     ("public_files", "sitemap_xml_found", "sitemap.xml devolveu HTTP 200"),
 )

@@ -11,6 +11,7 @@ from reportlab.platypus import CondPageBreak, KeepTogether, Paragraph, SimpleDoc
 from app.services.investigation_pdf import AMBER, INK, LINE, MUTED, PALE, TEAL, date_label, draw_eye
 from app.services.report_tls import tls_report_lines
 from app.services.report_headers import header_report_lines
+from app.services.report_http import cookie_report_lines, http_report_lines
 from app.services.scan_explanations import scan_checks
 from app.services.scan_service import saved_explanations, stored_scan_details
 
@@ -163,6 +164,11 @@ def generate_scan_pdf(scan, findings) -> bytes:
             _p("Esta análise não tem medições detalhadas guardadas."),
         ])
 
+    http = details.get("http") or {}
+    for title, lines in (("HTTP / HTTPS", http_report_lines(http)), ("Cookies observados", cookie_report_lines(http))):
+        for i, line in enumerate(lines):
+            heading = [_p(title, "heading")] if i == 0 else []
+            story.append(KeepTogether(heading + [_p(line, "small")]))
     headers = header_report_lines(details)
     for index_header, line in enumerate(headers):
         heading = [_p("Cabeçalhos de segurança", "heading")] if index_header == 0 else []

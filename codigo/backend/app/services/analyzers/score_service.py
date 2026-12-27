@@ -71,14 +71,21 @@ def calculate_score(details: dict) -> dict:
             "Planear renovação do certificado antes da data de expiração.",
         ))
 
-    if http.get("https_ok") and not http.get("http_to_https_redirect"):
+    if http.get("https_ok") and http.get("http_to_https_redirect") is False:
         score -= 8
         findings.append(_finding(
             "Redirecionamento HTTP para HTTPS não confirmado",
             "medium",
             "http",
-            "O acesso por HTTP não redirecionou claramente para HTTPS durante a análise.",
+            "O pedido iniciado por HTTP terminou sem HTTPS nesta recolha.",
             "Configurar redirecionamento permanente de HTTP para HTTPS quando aplicável.",
+        ))
+    if http.get("attempts", {}).get("https", {}).get("scheme") == "http":
+        score -= 8
+        findings.append(_finding(
+            "O pedido HTTPS terminou em HTTP", "medium", "http",
+            "A cadeia observada acabou numa resposta sem HTTPS.",
+            "Rever a cadeia de redirecionamento para manter o destino em HTTPS.",
         ))
 
     header_penalties = [
@@ -146,14 +153,14 @@ def calculate_score(details: dict) -> dict:
                 "Nem todos os cookies recebidos nesta resposta usam o atributo HttpOnly.",
                 "Configurar cookies sensíveis com HttpOnly quando não precisarem de acesso por JavaScript.",
             ))
-        if cookies.get("all_samesite") is False:
+        if cookies.get("all_samesite_valid", cookies.get("all_samesite")) is False:
             score -= 5
             findings.append(_finding(
-                "Cookies sem atributo SameSite",
+                "SameSite de cookies a rever",
                 "low",
                 "cookies",
-                "Nem todos os cookies recebidos nesta resposta definem SameSite.",
-                "Definir SameSite=Lax ou Strict quando adequado.",
+                "Um ou mais cookies têm SameSite ausente, com valor não reconhecido ou com None sem Secure.",
+                "Escolher SameSite de acordo com o uso do cookie. Se for necessário SameSite=None, aplicar Secure.",
             ))
 
     score = max(0, min(100, score))

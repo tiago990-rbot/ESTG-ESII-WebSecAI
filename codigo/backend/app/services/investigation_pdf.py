@@ -11,6 +11,7 @@ from app.services.intelligence import QUESTIONS, CONFIDENCE, JUDGEMENT, CORRELAT
 from app.services.investigation_pdf_visuals import TimelineVisual, ModuleVolumeVisual, RelationVisual, graph_data, balanced_pages
 from app.services.report_tls import tls_report_lines
 from app.services.report_headers import header_report_lines
+from app.services.report_http import cookie_report_lines, http_report_lines
 
 INK = colors.HexColor("#112b38")
 TEAL = colors.HexColor("#147b73")
@@ -293,9 +294,15 @@ def investigation_pdf(snapshot: dict, exported_at=None) -> bytes:
         if technical_retained:
             note("RESULTADOS TÉCNICOS CONSERVADOS: a última tentativa não terminou com sucesso. Estas medições pertencem à recolha anterior; consultar as datas e o estado do módulo antes de as interpretar.")
         add(technical.get("summary", ""))
-        for line in tls_report_lines(technical.get("details") or {}):
+        details = technical.get("details") or {}
+        for line in tls_report_lines(details):
             add(line)
-        headers = header_report_lines(technical.get("details") or {})
+        http = details.get("http") or {}
+        for title, lines in (("HTTP / HTTPS", http_report_lines(http)), ("Cookies observados", cookie_report_lines(http))):
+            for i, line in enumerate(lines):
+                heading = [paragraph(title, "h3")] if i == 0 else []
+                story.append(KeepTogether(heading + [paragraph(line, "small")]))
+        headers = header_report_lines(details)
         for index_header, line in enumerate(headers):
             heading = [paragraph("Cabeçalhos de segurança", "h3")] if index_header == 0 else []
             story.append(KeepTogether(heading + [paragraph(line, "small")]))

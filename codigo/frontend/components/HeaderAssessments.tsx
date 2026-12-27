@@ -24,7 +24,8 @@ export default function HeaderAssessments({ http }: { http: unknown }) {
   return (
     <>
       <p className="muted smallNote">
-        Valores da resposta observada. As regras verificam configurações comuns para esta recolha.
+        {typeof measured.final_url === "string" && <>Resposta analisada <strong>{measured.final_url}</strong>. </>}
+        As regras verificam configurações comuns para esta recolha.
       </p>
       <dl className="headerAssessments">
         {Object.entries(names).map(([key, name]) => {

@@ -12,6 +12,7 @@ import IntelligenceBrief from "./IntelligenceBrief";
 import DomainLabPanel from "./DomainLabPanel";
 import TlsMeasurements from "./TlsMeasurements";
 import HeaderAssessments from "./HeaderAssessments";
+import { CookieMeasurements, HttpMeasurements } from "./HttpMeasurements";
 
 const EvidenceGraph = dynamic(() => import("./EvidenceGraph"), { ssr: false, loading: () => <p role="status" className="muted">A construir o mapa de proveniência…</p> });
 const sourceNames = new Set(["urlhaus", "osint", "exposure", "hibp_catalog", "urlscan", "google_safe_browsing", "threatfox", "sec_edgar"]);
@@ -236,8 +237,16 @@ export default function InvestigationDetail({ id }: { id: string }) {
                 <p>{data.technical.summary}</p>
                 <TlsMeasurements value={data.technical.details?.tls} />
                 <details className="wb-disclosure">
+                  <summary>HTTP / HTTPS</summary>
+                  <HttpMeasurements http={data.technical.details?.http} />
+                </details>
+                <details className="wb-disclosure">
                   <summary>Cabeçalhos de segurança</summary>
                   <HeaderAssessments http={data.technical.details?.http} />
+                </details>
+                <details className="wb-disclosure">
+                  <summary>Cookies</summary>
+                  <CookieMeasurements http={data.technical.details?.http} />
                 </details>
                 <details className="wb-disclosure">
                   <summary>Ver resultados técnicos</summary>
