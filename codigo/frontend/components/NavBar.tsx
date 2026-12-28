@@ -34,13 +34,22 @@ export default function NavBar() {
   }
 
   return (
-    <nav className="navbar" aria-label="Navegação principal">
+    <nav
+      className="navbar"
+      aria-label="Navegação principal"
+      onKeyDown={(event) => {
+        if (menuOpen && event.key === "Escape") {
+          setMenuOpen(false);
+          document.getElementById("nav-toggle")?.focus();
+        }
+      }}
+    >
       <Link className="brand" href={logged ? "/investigations" : "/"} onClick={handleBrandClick} aria-label="WebSecAI">
         <EyeMark />
         <span>WebSec<span className="brandAI">AI</span><small>THREAT INTELLIGENCE</small></span>
       </Link>
       <button id="nav-toggle" type="button" className="btn navToggle" aria-controls="main-nav-links" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? "Fechar menu" : "Abrir menu"}</button>
-      <div id="main-nav-links" className={"navlinks" + (menuOpen ? " is-open" : "")} onKeyDown={(event) => { if (event.key === "Escape") { setMenuOpen(false); document.getElementById("nav-toggle")?.focus(); } }}>
+      <div id="main-nav-links" className={"navlinks" + (menuOpen ? " is-open" : "")}>
         {logged ? (
           <>
             <Link href="/investigations" aria-current={pathname.startsWith("/investigations") ? "page" : undefined}>Aplicações</Link>
