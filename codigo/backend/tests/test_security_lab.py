@@ -199,3 +199,45 @@ def test_postgresql_ddl_preserves_offsets_for_new_timestamp_columns():
     for model,columns in expected.items():
         ddl=str(CreateTable(model.__table__).compile(dialect=postgresql.dialect()))
         for column in columns:assert column+' TIMESTAMP WITH TIME ZONE' in ddl
+
+
+def test_incomplete_reports_do_not_replace_saved_findings(client, accounts, project):
+    path = "/api/v1/lab/" + project["id"]
+    headers = accounts[0]
+    saved = client.post(path + "/imports", headers=headers, json=import_payload(project))
+    assert saved.status_code == 201
+    original = saved.json()["findings"]
+    assert original
+    for raw in ('{"results": [', '{"version":"2.1.0","runs":[', '{"version":"2.1.0","runs":null}'):
+        invalid = dict(import_payload(project), report_json=raw)
+        response = client.post(path + "/imports", headers=headers, json=invalid)
+        assert response.status_code == 422
+        assert client.get(path, headers=headers).json()["findings"] == original
+    assert client.get(path + "/report", headers=headers).content.startswith(b"%PDF")
+
+
+def test_two_simultaneous_reviews_keep_one_decision(client, accounts, project):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    path = "/api/v1/lab/" + project["id"]
+    headers = accounts[0]
+    saved = client.post(path + "/imports", headers=headers, json=import_payload(project))
+    assert saved.status_code == 201
+    finding_id = saved.json()["findings"][0]["id"]
+    target = f"{path}/findings/{finding_id}/reviews"
+    ready = Barrier(2, timeout=10)
+
+    def send_review(label):
+        ready.wait()
+        body = {"status": "false_positive", "note": label, "previous_sequence": 0}
+        return client.post(target, headers=headers, json=body).status_code
+
+    labels = ["Primeira decisão de teste", "Segunda decisão de teste"]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        codes = list(pool.map(send_review, labels))
+    assert sorted(codes) == [201, 409]
+    current = client.get(path, headers=headers).json()["findings"][0]["review"]
+    assert current["sequence"] == 1
+    assert current["note"] == labels[codes.index(201)]
+    assert client.get(path + "/report", headers=accounts[1]).status_code == 404
