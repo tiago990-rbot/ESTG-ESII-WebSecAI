@@ -42,7 +42,7 @@ export type Investigation = InvestigationListItem & {
   coverage_summary: { origin: "local_rules"; has_target_evidence: boolean; target_evidence_count: number; notes: string[] };
   incident_grouping: { origin: "local_rules"; groups: { id: string; reason: string; status: string; event_at: string | null; kind: string; evidence_ids: string[]; source_urls: string[]; note: string }[]; ungrouped_evidence_ids: string[]; limitation: string };
 };
-export type NewInvestigation = { kind: "domain" | "message"; target: string; profile?: "posture"; organization?: string; product?: string; message?: string; technical: boolean; authorized: boolean; demo?: boolean; optional_sources?: string[]; google_reputation?: boolean; sec_cik?: string };
+export type NewInvestigation = { kind: "domain" | "message"; target: string; profile?: "posture" | "posture_core"; organization?: string; product?: string; message?: string; technical: boolean; authorized: boolean; demo?: boolean; optional_sources?: string[]; google_reputation?: boolean; sec_cik?: string };
 export type ObservationInput = {
   provider: "search_console" | "shadowserver" | "virustotal";
   date: string;

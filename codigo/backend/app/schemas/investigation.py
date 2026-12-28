@@ -3,7 +3,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 class InvestigationCreate(BaseModel):
-    profile: Literal["legacy", "posture"] = "legacy"
+    profile: Literal["legacy", "posture", "posture_core"] = "legacy"
     target: str = Field(default="", max_length=2000)
     kind: Literal["domain", "message"] = "domain"
     organization: str = Field(default="", max_length=150)
@@ -17,8 +17,10 @@ class InvestigationCreate(BaseModel):
     demo: bool = False
     @model_validator(mode="after")
     def check_input(self):
-        if self.profile == "posture" and (self.kind != "domain" or self.demo):
+        if self.profile in {"posture", "posture_core"} and (self.kind != "domain" or self.demo):
             raise ValueError("A análise de postura requer um domínio.")
+        if self.profile == "posture_core" and (self.optional_sources or self.google_reputation or self.sec_cik):
+            raise ValueError("A recolha limitada só admite URLhaus e Tavily como fontes externas.")
         if self.sec_cik and (self.profile != "posture" or not int(self.sec_cik)):
             raise ValueError("Indica um CIK válido para a recolha de uma aplicação.")
         if self.demo:

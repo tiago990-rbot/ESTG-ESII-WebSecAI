@@ -12,6 +12,7 @@ function Workspace() {
   const [target, setTarget] = useState("");
   const [technical, setTechnical] = useState(true);
   const [authorized, setAuthorized] = useState(false);
+  const [coreOnly, setCoreOnly] = useState(false);
   const [googleAvailable, setGoogleAvailable] = useState(false);
   const [googleReputation, setGoogleReputation] = useState(false);
   const [secAvailable, setSecAvailable] = useState(false);
@@ -47,7 +48,15 @@ function Workspace() {
     setBusy(true);
     setError("");
     try {
-      const result = await investigations.create({ kind: "domain", profile: "posture", target: target.trim(), technical, authorized: technical && authorized, google_reputation: googleAvailable && googleReputation, sec_cik: secAvailable ? secCik.trim() : "" });
+      const result = await investigations.create({
+        kind: "domain",
+        profile: coreOnly ? "posture_core" : "posture",
+        target: target.trim(),
+        technical,
+        authorized: technical && authorized,
+        google_reputation: !coreOnly && googleAvailable && googleReputation,
+        sec_cik: !coreOnly && secAvailable ? secCik.trim() : "",
+      });
       router.push("/investigations/" + result.id);
     } catch (reason) {
       setError(errorMessage(reason));
@@ -78,13 +87,26 @@ function Workspace() {
                 O website é meu ou tenho autorização para o analisar
               </label>
             )}
-            {googleAvailable && (
+            <label className="checkLabel">
+              <input type="checkbox" checked={coreOnly} onChange={event => {
+                setCoreOnly(event.target.checked);
+                setGoogleReputation(false);
+                setSecCik("");
+              }} aria-describedby="source-scope" />
+              Limitar as fontes externas a URLhaus e Tavily
+            </label>
+            <small className="muted" id="source-scope" aria-live="polite">
+              {coreOnly
+                ? "As outras fontes ficam de fora. As verificações técnicas seguem a escolha acima. A IA só é pedida depois, por tua iniciativa."
+                : "A aplicação pode consultar automaticamente outras fontes configuradas, como o catálogo público HIBP."}
+            </small>
+            {!coreOnly && googleAvailable && (
               <label className="checkLabel">
                 <input type="checkbox" checked={googleReputation} onChange={event => setGoogleReputation(event.target.checked)} />
                 <span>Consultar Google Safe Browsing <small className="muted">O endereço público de base é enviado à Google. A cobertura pode ser incompleta e os resultados podem mudar.</small></span>
               </label>
             )}
-            {secAvailable && (
+            {!coreOnly && secAvailable && (
               <details className="wb-disclosure">
                 <summary>Consultar declarações na SEC EDGAR</summary>
                 <label htmlFor="sec-cik">CIK do emitente associado à aplicação</label>

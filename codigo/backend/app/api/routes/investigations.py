@@ -54,7 +54,7 @@ def create(data: InvestigationCreate, tasks: BackgroundTasks, db: Session = Depe
     else:
         target, domain = "Mensagem suspeita", ""
     options = {"technical": data.technical, "product": data.product.strip(), "optional_sources": sorted(set(data.optional_sources))}
-    if data.profile == "posture":
+    if data.profile in {"posture", "posture_core"}:
         configured = {row["id"] for row in providers.configuration() if row["configured"]}
         verified = {host.strip().lower() for host in value("HIBP_VERIFIED_DOMAINS").split(",")}
         choices = {"hibp_catalog", "urlscan", "threatfox"}
@@ -64,6 +64,10 @@ def create(data: InvestigationCreate, tasks: BackgroundTasks, db: Session = Depe
             choices.add("exposure")
         if data.sec_cik:
             choices.add("sec_edgar")
+        # Apply the restriction after all automatic choices, including verified domains.
+        # Persist an explicit empty list so retries keep the original collection scope.
+        if data.profile == "posture_core":
+            choices.clear()
         previous_options = db.query(Investigation.options).filter_by(
             user_id=user.id, domain=domain, kind="domain", is_demo=False,
         ).order_by(Investigation.created_at.desc(), Investigation.id.desc()).first()
