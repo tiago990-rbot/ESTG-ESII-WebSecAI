@@ -99,10 +99,14 @@ export async function downloadPdf(path: string, filename: string, failureMessage
   const token = getToken();
   if (token) headers.set("Authorization", `Bearer ${token}`);
   const response = await fetch(`${API_BASE}${path}`, { headers, cache: "no-store" });
-  if (!response.ok || response.headers.get("content-type")?.split(";", 1)[0] !== "application/pdf") {
-    throw new Error(failureMessage);
-  }
+  if (response.status === 401 && token && getToken() === token) clearToken();
+  const mime = response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
+  if (!response.ok || mime !== "application/pdf") throw new Error(failureMessage);
   const blob = await response.blob();
+  // A gateway can send an error page with HTTP 200 and a PDF content type.
+  const signature = await blob.slice(0, 5).text();
+  if (getToken() !== token) throw new Error("A sessão mudou. Volta a abrir o relatório na conta atual.");
+  if (signature !== "%PDF-") throw new Error("A resposta recebida não contém o início de um PDF válido.");
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
