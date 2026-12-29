@@ -57,6 +57,8 @@ button, a, input, select, summary { -webkit-tap-highlight-color: transparent; }
 .linkButton { padding: 8px 4px; font-size: 12px; }
 .wb-textButton { border: 0; background: transparent; cursor: pointer; text-align: left; display: inline-block; padding: 0; margin-top: 18px; }
 .wb-stack { display: grid; gap: 24px; }
+.wb-dossier .wb-stack { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.wb-dossier .wb-stack .form > label { min-width: 0; }
 .wb-twoColumns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
 .wb-softText { color: var(--muted); }
 .wb-liveDot { width: 6px; height: 6px; background: var(--primary); border-radius: 50%; box-shadow: 0 0 0 4px rgba(106, 227, 204, .07); margin-right: 4px; }
