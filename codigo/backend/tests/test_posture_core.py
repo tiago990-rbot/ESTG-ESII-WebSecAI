@@ -1,5 +1,9 @@
 """Recolha limitada por pedido, com fornecedores simulados e quotas reais da base de teste."""
+from io import BytesIO
+
+import httpx
 import pytest
+from pypdf import PdfReader
 
 from app.services import investigation_service, providers
 
@@ -65,6 +69,39 @@ def test_core_limits_automatic_sources_and_retries(client, accounts, monkeypatch
     assert sorted(calls) == sorted([
         "https://api.tavily.com/search", "https://urlhaus-api.abuse.ch/v1/host/",
     ] + (["technical"] if technical else []))
+
+
+def test_urlhaus_timeout_keeps_report_and_reservations(client, accounts, monkeypatch):
+    configure(monkeypatch)
+    owner, other = accounts
+    calls = []
+
+    def timed_out(method, url, **kwargs):
+        calls.append(url)
+        if url == "https://api.tavily.com/search":
+            return {"results": []}
+        assert url == "https://urlhaus-api.abuse.ch/v1/host/"
+        raise httpx.ReadTimeout("private-marker")
+
+    monkeypatch.setattr(providers, "json_request", timed_out)
+    response = client.post(ROOT, headers=owner, json={"profile": "posture_core", "target": "example.com"})
+    assert response.status_code == 202
+    path = ROOT + "/" + response.json()["id"]
+    dossier = client.get(path, headers=owner).json()
+    runs = {run["provider"]: run for run in dossier["runs"]}
+    assert runs["urlhaus"]["status"] == "error"
+    assert "tempo de espera" in runs["urlhaus"]["message"]
+    assert "urlhaus" not in dossier["coverage_summary"]["no_match_providers"]
+    assert runs["ai"]["status"] == "not_requested"
+    report = client.get(path + "/report", headers=owner)
+    assert report.status_code == 200
+    text = " ".join(page.extract_text() for page in PdfReader(BytesIO(report.content)).pages)
+    assert "tempo de espera" in text
+    assert "private-marker" not in text and "private-marker" not in str(dossier)
+    assert client.get(path + "/report", headers=other).status_code == 404
+    quotas = {q["provider"]: q for q in client.get("/api/v1/usage", headers=owner).json()["providers"]}
+    assert [quotas[p]["acceptance"]["reserved"] for p in ("tavily", "urlhaus", "groq")] == [1, 1, 0]
+    assert len(calls) == 2
 
 
 def test_core_rejects_mixed_scope_before_collection(client, accounts):

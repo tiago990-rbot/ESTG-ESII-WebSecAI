@@ -181,19 +181,35 @@ def urlhaus(target: str) -> Result:
     data = {"host": parsed.host} if host_mode else {"url": parsed.url}
     reserve_acceptance("urlhaus")
     reserve("urlhaus",number("URLHAUS_DAILY_LIMIT",20),daily=True)
-    payload = json_request("POST", f"https://urlhaus-api.abuse.ch/v1/{endpoint}/", data=data, headers={"Auth-Key": key, "User-Agent": "WebSecAI/0.1"})
-    status = payload.get("query_status")
-    if status in {"no_results", "no_result"}:
+    # Keep one attempt per reservation. Never expose the exception or the response body.
+    try:
+        payload = json_request("POST", f"https://urlhaus-api.abuse.ch/v1/{endpoint}/", data=data, headers={"Auth-Key": key, "User-Agent": "WebSecAI/0.1"})
+    except httpx.TimeoutException:
+        return Result("error", "URLhaus · O tempo de espera terminou antes de a consulta ficar completa.")
+    except (httpx.NetworkError, OSError):
+        return Result("error", "URLhaus · Falha de ligação durante a consulta. O resultado é desconhecido.")
+    except httpx.RequestError:
+        return Result("error", "URLhaus · Falha no transporte da resposta. O resultado é desconhecido.")
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return Result("error", "URLhaus · A resposta não contém JSON válido. O resultado é desconhecido.")
+    status = payload.get("query_status") if isinstance(payload, dict) else None
+    if status in ("no_results", "no_result"):
         return Result("no_results", "Sem correspondências no URLhaus para esta consulta e cobertura.")
     if status != "ok":
-        raise SourceError()
-    entries = payload.get("urls", []) if host_mode else [payload]
+        return Result("error", "URLhaus · Estado da consulta desconhecido. Não foi possível confirmar o resultado.")
+    entries = payload.get("urls") if host_mode else [payload]
+    invalid = "URLhaus · Formato dos registos inválido. Não foi possível confirmar o resultado."
+    if not isinstance(entries, list) or not entries:
+        return Result("error", invalid)
     evidence = []
     for entry in entries[:5]:
         if not isinstance(entry, dict):
-            continue
+            return Result("error", invalid)
+        fields = [entry.get(k) for k in ("url", "url_status", "urlhaus_reference")]
+        if not any(isinstance(field, str) and field.strip() for field in fields):
+            return Result("error", invalid)
         evidence.append(item("malware", "URL associado a distribuição de malware", "Registo URLhaus. Estado na fonte: " + str(entry.get("url_status", "desconhecido")) + ". Não demonstra como o website foi comprometido.", entry.get("urlhaus_reference", ""), "reported", entry.get("date_added"), indicator=source_link(entry.get("url", target)), scope="hostname" if host_mode else "exact_url"))
-    return Result("success" if evidence else "no_results", "Consulta URLhaus concluída; resultados limitados a cinco registos.", evidence)
+    return Result("success", "Consulta URLhaus concluída. Foram considerados até cinco registos.", evidence)
 
 def phishtank(target: str) -> Result:
     key = value("PHISHTANK_API_KEY")

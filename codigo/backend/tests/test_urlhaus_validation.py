@@ -1,6 +1,54 @@
 import importlib.util
+import json
 from pathlib import Path
+
+import httpx
+import pytest
+
 from app.services import providers
+
+
+@pytest.mark.parametrize("reply,category", [
+    (httpx.ConnectTimeout("private-marker"), "tempo de espera"),
+    (httpx.ReadTimeout("private-marker"), "tempo de espera"),
+    (httpx.ConnectError("private-marker"), "ligação"),
+    (httpx.RemoteProtocolError("private-marker"), "transporte"),
+    (json.JSONDecodeError("private-marker", "", 0), "JSON"),
+    ([], "Estado"),
+    ({"query_status": ["private-marker"]}, "Estado"),
+    ({"query_status": "ok"}, "Formato"),
+    ({"query_status": "ok", "urls": []}, "Formato"),
+    ({"query_status": "ok", "urls": [{"unexpected": "private-marker"}]}, "Formato"),
+    ({"query_status": "ok", "urls": "private-marker"}, "Formato"),
+])
+def test_urlhaus_reports_safe_failure_once(monkeypatch, reply, category):
+    monkeypatch.setenv("URLHAUS_AUTH_KEY", "synthetic-only")
+    calls = []
+
+    def fake(*args, **kwargs):
+        calls.append(args[0])
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(providers, "json_request", fake)
+    result = providers.guarded(providers.urlhaus, "https://example.com/")
+    assert calls == ["POST"]
+    assert result.status == "error" and not result.evidence
+    assert category in result.message and "URLhaus" in result.message
+    assert "private-marker" not in repr(result) and "synthetic-only" not in repr(result)
+
+
+@pytest.mark.parametrize("status", ["access_denied", "rate_limited"])
+def test_urlhaus_preserves_access_and_quota_rejections(monkeypatch, status):
+    monkeypatch.setenv("URLHAUS_AUTH_KEY", "synthetic-only")
+
+    def reject(*args, **kwargs):
+        raise providers.SourceError(status, "Acesso condicionado.")
+
+    monkeypatch.setattr(providers, "json_request", reject)
+    result = providers.guarded(providers.urlhaus, "https://example.com/")
+    assert result.status == status and result.message == "Acesso condicionado."
 
 
 def load_script():
